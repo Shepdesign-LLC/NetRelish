@@ -231,9 +231,13 @@ struct TabStrip: View {
                 .contextMenu { menu(for: tab) }
                 .draggable(tracedPayload(for: tab))   // TEMPORARY trace, see Workbench.dragTrace
                 .dropDestination(for: String.self) { payloads, _ in
-                    workbench.drop(payloads, onTab: tab)
+                    workbench.dragTrace("dropped on tab \(tab.title ?? "untitled")")   // TEMPORARY trace
+                    return workbench.drop(payloads, onTab: tab)
                 } isTargeted: { over in
-                    if over { dropTarget = tab.id } else if dropTarget == tab.id { dropTarget = nil }
+                    if over {
+                        dropTarget = tab.id
+                        workbench.dragTrace("over tab \(tab.title ?? "untitled")")   // TEMPORARY trace
+                    } else if dropTarget == tab.id { dropTarget = nil }
                 }
         }
     }

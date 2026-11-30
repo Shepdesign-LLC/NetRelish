@@ -229,6 +229,17 @@ final class RearrangingUITests: XCTestCase {
         row.click(forDuration: 0.8, thenDragTo: target)
         let trace = dragTrace(in: app)   // the control's trace: what a WORKING drag prints
 
+        // The control's trace is ASSERTED, not merely printed on failure. A failure message is an
+        // autoclosure, so while this test passes its trace is never evaluated — and the whole
+        // point of instrumenting Brine was to have a working drag's full path to compare against.
+        // Asserting it means one run always records what "it worked" looks like, and if the trace
+        // mechanism itself ever stops reporting, this says so instead of going quiet.
+        XCTAssertTrue(trace.contains("dropped on"),
+                      """
+                      The Brine drag moved the row, so its trace should show the whole path                       (picked up → over → dropped on). It does not, which means the trace is                       under-reporting and a short trace on the tab tests cannot be trusted to                       mean the drag stopped there.
+                      drag trace: \(trace)
+                      """)
+
         // Workbench.drop(_:onJar:) restores a Brine row with `restore(item, into:)`, which calls
         // newTab — so it arrives as a TAB in the jar, not as something kept.
         XCTAssertTrue(waitForValue(of: target, toContain: "1 tab"),
