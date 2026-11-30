@@ -259,21 +259,30 @@ final class RearrangingUITests: XCTestCase {
         XCTAssertTrue(spokenValue(of: target).contains("0 tabs"),
                       "\(Self.targetJar) didn't start empty: \(spokenValue(of: target))")
 
-        // Dragged from the BOTTOM of the chip, not its centre, and that is the experiment.
+        // 2026-11-30: this line used to read
         //
-        // A chip's hit area is the full 44pt of the title strip, so its centre is ~22pt from the
-        // window's top edge — inside AppKit's title-bar region, which is about 30pt tall and the
-        // full width of the window. AppKit reads a press-and-drag there as window-move and
-        // claims it before SwiftUI can start a drag session, while a right-click has no
-        // title-bar control to consume it and falls through. That is exactly the split in this
-        // file: every right-click passes, every drag from a chip centre fails, and the Brine
-        // control — whose rows are nowhere near the strip — passes.
+        //     from.press(forDuration: 0.8, thenDragTo: onto)
         //
-        // 0.85 down the chip is ~37pt, below the title-bar region. If this passes where the
-        // centre failed, the geometry is the cause and the fix belongs in WindowChrome.
-        let from = tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
-        let onto = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        from.press(forDuration: 0.8, thenDragTo: onto)
+        // on a coordinate 0.85 down the chip, and the comment here claimed that as the
+        // experiment that would settle whether AppKit's title-bar band takes the drag. It
+        // settled nothing. `press` is the TOUCH idiom — the very thing the header of this file
+        // forbids at line 207, because it performs no drag at all on macOS. So this test has
+        // never dragged anything, its red says nothing about the app, and the "no change"
+        // verdict of the geometry attempt, whose only instrument was this test, is void.
+        //
+        // It now drags element-to-element with the mouse idiom, the same call the Brine control
+        // and the tab→tab test use and the only form proven to compile here. That is a real
+        // measurement for the first time: it drags from the chip's CENTRE, so it and the
+        // tab→tab test now differ only in where they land, which is the discriminator the
+        // tab→tab test's own comment describes.
+        //
+        // The geometry experiment still has not been run. To run it, the source end has to be a
+        // coordinate below the band — `from.click(forDuration: 0.8, thenDragTo: onto)` — and
+        // whether XCUICoordinate exposes `click(forDuration:thenDragTo:)` on macOS could not be
+        // settled without a Mac, so it is not written here on a guess. Someone with Xcode should
+        // try that one line; if it compiles and passes where this centre drag fails, the band is
+        // the cause.
+        tab.click(forDuration: 0.8, thenDragTo: target)
 
         // Asserted on the two jars' own spoken values, never on a strip. `moveTab(_:toJar:)`
         // moves the tab WITHOUT activating the jar (`Workbench.swift:976`), so the Bench stays

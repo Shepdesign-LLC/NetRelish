@@ -118,11 +118,24 @@ enum WindowButtons {
         }
         // The title-bar view holds the three buttons and nothing else, so it must never be as
         // wide as the window. Stretched across the strip it lies over the mark and every tab,
-        // and AppKit's own window-move claims a press-and-drag there before SwiftUI can start
-        // a drag session — which is why a tab could not be dragged onto a jar from the facelift
-        // (8de5828) until this was fixed. docs/subsystems/workbench-shell.md carries it as a
-        // trap, and `container.bounds` walked straight into it. It stops at the mark's leading
-        // edge; the buttons end well before that.
+        // where AppKit's own window-move can claim a press-and-drag before SwiftUI starts a
+        // drag session. docs/subsystems/workbench-shell.md carries it as a trap, and
+        // `container.bounds` walked straight into it (8de5828, the facelift). It stops at the
+        // mark's leading edge; the buttons end well before that.
+        //
+        // What this does NOT do, corrected 2026-11-30: it does not clear the band over the
+        // tabs, and an earlier version of this comment wrongly said the tab drag worked again
+        // because of it. Only the title-bar VIEW is narrowed. The CONTAINER above is still the
+        // full width of the window and ~28pt tall — that is the default for a .hiddenTitleBar
+        // window with .fullSizeContentView, so it predates the facelift and no clamp here
+        // removes it; the block above only grows it by the point or two a lower-centred button
+        // needs. A tab chip's hit area is the full 44pt slot, so its centre sits inside that
+        // band. Whether the container is what takes the drag is UNVERIFIED: the one test meant
+        // to measure it drove the gesture with `press`, the touch idiom, and so measured
+        // nothing (see RearrangingUITests, the tab→jar test). If it is the cause, the fix is an
+        // AppKit one — a view over the strip answering mouseDownCanMoveWindow false, which
+        // WindowProbeView cannot do because it opts out of hit-testing entirely — and not a
+        // frame change here.
         if titlebar.frame.height < container.bounds.height {
             var frame = container.bounds
             frame.size.width = min(frame.size.width, NRShell.markLeading)
