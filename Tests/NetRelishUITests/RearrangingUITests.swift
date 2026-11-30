@@ -15,9 +15,9 @@
 // the item and assert what it was supposed to do. The rule for this file from here: assert the
 // outcome, never the affordance.
 //
-// What this file covers, and what it does NOT: every pointer route here passes. The two that
-// do not — dragging a tab onto a jar, and dragging a tab onto another tab — are a real and
-// unfixed bug, and they live on the branch `claude/tab-drag-bug` so this file can stay green.
+// THIS BRANCH (`claude/tab-drag-bug`) carries the failing half. On main this file holds only
+// the routes that pass; here it also holds the two that do not — dragging a tab onto a jar,
+// and dragging a tab onto another tab — which are a real and unfixed bug.
 // The drag that is still here, Brine's, is the control that proves the instrument and the
 // Shelf's drop destination both work: it carries the same `String` payload into the same and
 // only `ShelfView.dropDestination`. If it ever goes red, the problem is this harness, not the
@@ -194,7 +194,7 @@ final class RearrangingUITests: XCTestCase {
                       """)
     }
 
-    /// The one drag that works, and the control for the two that do not (`claude/tab-drag-bug`).
+    /// The one drag that works, and the control for the two above that do not.
     ///
     /// Brine drags the same `String` (`BrineView.swift:112`) into the same destination
     /// (`ShelfView.swift:190`) — there is only one Shelf drop destination in the whole tree, so
@@ -227,6 +227,18 @@ final class RearrangingUITests: XCTestCase {
                       "\(Self.targetJar) didn't start empty: \(spokenValue(of: target))")
 
         row.click(forDuration: 0.8, thenDragTo: target)
+        let trace = dragTrace(in: app)   // the control's trace: what a WORKING drag prints
+
+        // The control's trace is ASSERTED, not merely printed on failure. A failure message is an
+        // autoclosure, so while this test passes its trace is never evaluated — and the whole
+        // point of instrumenting Brine was to have a working drag's full path to compare against.
+        // Asserting it means one run always records what "it worked" looks like, and if the trace
+        // mechanism itself ever stops reporting, this says so instead of going quiet.
+        XCTAssertTrue(trace.contains("dropped on"),
+                      """
+                      The Brine drag moved the row, so its trace should show the whole path                       (picked up → over → dropped on). It does not, which means the trace is                       under-reporting and a short trace on the tab tests cannot be trusted to                       mean the drag stopped there.
+                      drag trace: \(trace)
+                      """)
 
         // Workbench.drop(_:onJar:) restores a Brine row with `restore(item, into:)`, which calls
         // newTab — so it arrives as a TAB in the jar, not as something kept.
@@ -237,7 +249,141 @@ final class RearrangingUITests: XCTestCase {
                       ShelfView drop destination as the tab's. Both reds together mean XCUITest \
                       is not driving a drag session at all, and this file cannot measure drag \
                       until that is solved — a red here is about the test, not the app.
+                      drag trace: \(trace)
                       \(Self.targetJar) says: \(spokenValue(of: target))
+                      """)
+    }
+
+    /// The drag trace, read straight after a gesture, while it is still on screen.
+    ///
+    /// `Workbench.report` sets `fillStatus` and then clears it 2.5 seconds later
+    /// (`Workbench.swift:607-610`), and the line it also speaks is an accessibility announcement,
+    /// which XCUITest never records in an element tree. `fillStatus` renders as a plain `Text`
+    /// (`ShellRows.swift:287`), so the trace IS visible to XCUITest — for those 2.5 seconds only.
+    ///
+    /// That is why no trace has ever reached a CI log: every failure dump here happens after a
+    /// 30-second `waitForValue`, by which time the line has erased itself. Reading it used to need
+    /// a human watching the running app. Called immediately after the drag, this catches it inside
+    /// the window, and the reading goes into the failure message where CI keeps it.
+    @MainActor
+    private func dragTrace(in app: XCUIApplication) -> String {
+        let line = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", "drag:", "drag:"))
+            .firstMatch
+        guard line.exists else {
+            return "(nothing on screen — either .draggable was never asked for a payload, or the line was already cleared)"
+        }
+        if let v = line.value as? String, !v.isEmpty { return v }
+        return line.label
+    }
+
+    // MARK: Drag
+
+    /// A tab dragged onto a jar on the Shelf moves there (ADR 0028). The keyboard route for the
+    /// same move — Tab › Move Tab to Jar — is covered by CaptureJarSealUITests; this is the
+    /// pointer one, and the two can break independently.
+    @MainActor
+    func testDraggingATabOntoAJarMovesIt() throws {
+        let app = launch()
+        openFixturePage(in: app)
+
+        let tab = chip(in: app, jar: Self.firstJar)
+        XCTAssertTrue(tab.waitForExistence(timeout: Self.timeout), "The page didn't open in \(Self.firstJar)'s tabs")
+        let source = jarTile(in: app, named: Self.firstJar)
+        let target = jarTile(in: app, named: Self.targetJar)
+        XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "\(Self.targetJar) isn't on the Shelf")
+        XCTAssertTrue(spokenValue(of: target).contains("0 tabs"),
+                      "\(Self.targetJar) didn't start empty: \(spokenValue(of: target))")
+
+        // 2026-11-30: this line used to read
+        //
+        //     from.press(forDuration: 0.8, thenDragTo: onto)
+        //
+        // on a coordinate 0.85 down the chip, and the comment here claimed that as the
+        // experiment that would settle whether AppKit's title-bar band takes the drag. It
+        // settled nothing. `press` is the TOUCH idiom — the very thing the header of this file
+        // forbids at line 207, because it performs no drag at all on macOS. So this test has
+        // never dragged anything, its red says nothing about the app, and the "no change"
+        // verdict of the geometry attempt, whose only instrument was this test, is void.
+        //
+        // It now drags element-to-element with the mouse idiom, the same call the Brine control
+        // and the tab→tab test use and the only form proven to compile here. That is a real
+        // measurement for the first time: it drags from the chip's CENTRE, so it and the
+        // tab→tab test now differ only in where they land, which is the discriminator the
+        // tab→tab test's own comment describes.
+        //
+        // The geometry experiment still has not been run. To run it, the source end has to be a
+        // coordinate below the band — `from.click(forDuration: 0.8, thenDragTo: onto)` — and
+        // whether XCUICoordinate exposes `click(forDuration:thenDragTo:)` on macOS could not be
+        // settled without a Mac, so it is not written here on a guess. Someone with Xcode should
+        // try that one line; if it compiles and passes where this centre drag fails, the band is
+        // the cause.
+        tab.click(forDuration: 0.8, thenDragTo: target)
+        let trace = dragTrace(in: app)   // read NOW: report() erases the line after 2.5s
+
+        // Asserted on the two jars' own spoken values, never on a strip. `moveTab(_:toJar:)`
+        // moves the tab WITHOUT activating the jar (`Workbench.swift:976`), so the Bench stays
+        // on \(Self.firstJar) and a strip labelled "\(Self.targetJar) tabs" is never created.
+        // The first version of this test waited for exactly that strip, which no correct fix
+        // could ever have satisfied — it would have called a working drag broken.
+        XCTAssertTrue(waitForValue(of: target, toContain: "1 tab"),
+                      """
+                      Dragging the tab onto \(Self.targetJar) didn't move it.
+                      drag trace: \(trace)
+                      Both ends of the contract are present and their types match — the chip is \
+                      .draggable(String) and the tile is .dropDestination(for: String.self) — so \
+                      something over them took the drag before it started.
+                      \(Self.targetJar) says: \(spokenValue(of: target))
+                      \(Self.firstJar) says: \(spokenValue(of: source))
+                      tree as XCUITest sees it:
+                      \(app.debugDescription)
+                      """)
+        XCTAssertTrue(waitForValue(of: source, toContain: "0 tabs"),
+                      "The tab arrived in \(Self.targetJar) but never left \(Self.firstJar): \(spokenValue(of: source))")
+    }
+
+    /// A tab dragged sideways onto another tab reorders the strip — "like a regular browser"
+    /// (Ryan, 2026-11-24). Nothing covered this before today.
+    ///
+    /// It is also the sharpest discriminator left for the tab→jar drag that does not work.
+    /// Both start from the same chip and carry the same `.draggable`; they differ only in where
+    /// they land — `TabStrip`'s own drop destination, inside the strip, versus `ShelfView`'s,
+    /// across the window.
+    ///
+    /// | This test | What it means for the broken drag |
+    /// |---|---|
+    /// | passes | `.draggable` on a chip works. The fault is in crossing to the Shelf |
+    /// | fails  | a chip cannot be dragged anywhere at all, and the fault is on the chip |
+    ///
+    /// The menu-bar route for the same move is `testMoveTabFromTheMenuBar`, which passes, so
+    /// `Workbench.drop(_:onTab:)` and `moveTab(_:onto:)` are already known good.
+    @MainActor
+    func testDraggingATabOntoAnotherTabReordersTheStrip() throws {
+        let app = launch()
+        openFixturePage(in: app)
+
+        let page = chip(in: app, jar: Self.firstJar)
+        XCTAssertTrue(page.waitForExistence(timeout: Self.timeout), "The page didn't open in \(Self.firstJar)'s tabs")
+        app.typeKey("t", modifierFlags: .command)   // a second tab, which comes forward
+        XCTAssertTrue(waitForValue(of: page, toContain: "1 of 2"),
+                      "The page's tab isn't first of two after ⌘T: \(spokenValue(of: page))")
+
+        let others = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "\(Self.firstJar) tabs")).firstMatch
+            .descendants(matching: .any).matching(identifier: "tab-chip")
+        let newTab = others.element(boundBy: 1)
+        XCTAssertTrue(newTab.waitForExistence(timeout: Self.timeout), "There's no second tab chip to drop onto")
+
+        page.click(forDuration: 0.8, thenDragTo: newTab)
+        let trace = dragTrace(in: app)   // read NOW: report() erases the line after 2.5s
+
+        XCTAssertTrue(waitForValue(of: page, toContain: "2 of 2"),
+                      """
+                      Dragging a tab onto another tab didn't reorder the strip.
+                      drag trace: \(trace)
+                      Tab › Move Tab Left does the same move and passes, so Workbench's side is \
+                      fine — a chip cannot be dragged at all, not merely onto a jar.
+                      the page's tab says: \(spokenValue(of: page))
                       """)
     }
 
