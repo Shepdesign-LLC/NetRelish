@@ -227,6 +227,7 @@ final class RearrangingUITests: XCTestCase {
                       "\(Self.targetJar) didn't start empty: \(spokenValue(of: target))")
 
         row.click(forDuration: 0.8, thenDragTo: target)
+        let trace = dragTrace(in: app)   // the control's trace: what a WORKING drag prints
 
         // Workbench.drop(_:onJar:) restores a Brine row with `restore(item, into:)`, which calls
         // newTab — so it arrives as a TAB in the jar, not as something kept.
@@ -237,8 +238,32 @@ final class RearrangingUITests: XCTestCase {
                       ShelfView drop destination as the tab's. Both reds together mean XCUITest \
                       is not driving a drag session at all, and this file cannot measure drag \
                       until that is solved — a red here is about the test, not the app.
+                      drag trace: \(trace)
                       \(Self.targetJar) says: \(spokenValue(of: target))
                       """)
+    }
+
+    /// The drag trace, read straight after a gesture, while it is still on screen.
+    ///
+    /// `Workbench.report` sets `fillStatus` and then clears it 2.5 seconds later
+    /// (`Workbench.swift:607-610`), and the line it also speaks is an accessibility announcement,
+    /// which XCUITest never records in an element tree. `fillStatus` renders as a plain `Text`
+    /// (`ShellRows.swift:287`), so the trace IS visible to XCUITest — for those 2.5 seconds only.
+    ///
+    /// That is why no trace has ever reached a CI log: every failure dump here happens after a
+    /// 30-second `waitForValue`, by which time the line has erased itself. Reading it used to need
+    /// a human watching the running app. Called immediately after the drag, this catches it inside
+    /// the window, and the reading goes into the failure message where CI keeps it.
+    @MainActor
+    private func dragTrace(in app: XCUIApplication) -> String {
+        let line = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", "drag:", "drag:"))
+            .firstMatch
+        guard line.exists else {
+            return "(nothing on screen — either .draggable was never asked for a payload, or the line was already cleared)"
+        }
+        if let v = line.value as? String, !v.isEmpty { return v }
+        return line.label
     }
 
     // MARK: Drag
@@ -283,6 +308,7 @@ final class RearrangingUITests: XCTestCase {
         // try that one line; if it compiles and passes where this centre drag fails, the band is
         // the cause.
         tab.click(forDuration: 0.8, thenDragTo: target)
+        let trace = dragTrace(in: app)   // read NOW: report() erases the line after 2.5s
 
         // Asserted on the two jars' own spoken values, never on a strip. `moveTab(_:toJar:)`
         // moves the tab WITHOUT activating the jar (`Workbench.swift:976`), so the Bench stays
@@ -292,6 +318,7 @@ final class RearrangingUITests: XCTestCase {
         XCTAssertTrue(waitForValue(of: target, toContain: "1 tab"),
                       """
                       Dragging the tab onto \(Self.targetJar) didn't move it.
+                      drag trace: \(trace)
                       Both ends of the contract are present and their types match — the chip is \
                       .draggable(String) and the tile is .dropDestination(for: String.self) — so \
                       something over them took the drag before it started.
@@ -337,10 +364,12 @@ final class RearrangingUITests: XCTestCase {
         XCTAssertTrue(newTab.waitForExistence(timeout: Self.timeout), "There's no second tab chip to drop onto")
 
         page.click(forDuration: 0.8, thenDragTo: newTab)
+        let trace = dragTrace(in: app)   // read NOW: report() erases the line after 2.5s
 
         XCTAssertTrue(waitForValue(of: page, toContain: "2 of 2"),
                       """
                       Dragging a tab onto another tab didn't reorder the strip.
+                      drag trace: \(trace)
                       Tab › Move Tab Left does the same move and passes, so Workbench's side is \
                       fine — a chip cannot be dragged at all, not merely onto a jar.
                       the page's tab says: \(spokenValue(of: page))
