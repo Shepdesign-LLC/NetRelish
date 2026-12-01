@@ -130,12 +130,15 @@ enum WindowButtons {
         // window with .fullSizeContentView, so it predates the facelift and no clamp here
         // removes it; the block above only grows it by the point or two a lower-centred button
         // needs. A tab chip's hit area is the full 44pt slot, so its centre sits inside that
-        // band. Whether the container is what takes the drag is UNVERIFIED: the one test meant
-        // to measure it drove the gesture with `press`, the touch idiom, and so measured
-        // nothing (see RearrangingUITests, the tab→jar test). If it is the cause, the fix is an
-        // AppKit one — a view over the strip answering mouseDownCanMoveWindow false, which
-        // WindowProbeView cannot do because it opts out of hit-testing entirely — and not a
-        // frame change here.
+        // band.
+        //
+        // Measured 2026-11-30 and 12-01, once the tab drags used the mouse idiom: a tab's drag
+        // starts, then drops back on the tab it started from, and after a tab→jar drag the
+        // window's frame has moved by the drag itself (its x at -180). The band moved the window
+        // under the pointer. SwiftUI's `.windowBackgroundDragBehavior(.disabled)` changed
+        // nothing (#121's first commit), so the move is AppKit's own. The fix is not a frame
+        // change here: TabStrip sets `isMovable` false while the pointer is over the tabs, the
+        // one switch AppKit reads for every title-bar or background move.
         if titlebar.frame.height < container.bounds.height {
             var frame = container.bounds
             frame.size.width = min(frame.size.width, NRShell.markLeading)

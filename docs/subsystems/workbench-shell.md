@@ -105,6 +105,13 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > survived — a transparent title bar has no control to consume them — so only the drag
 > went, which is why nothing looked deleted. `RearrangingUITests.testDraggingATabOntoAJarMovesIt`
 > is the test that holds it.
+>
+> **The clamp was not enough (measured 2026-11-30 and 12-01).** With the title-bar view
+> clamped, the window's top band still moved the window: a tab's drag started and then
+> dropped back on the tab it came from, and the window's frame had moved by the drag.
+> SwiftUI's `.windowBackgroundDragBehavior(.disabled)` did not stop it. The tab strip now
+> sets the window's `isMovable` false while the pointer is over the tabs
+> (`Sources/Bench/TabStrip.swift`, `body`). Don't remove it: the band is still there.
 
 > ⚠️ **A double-click on the title strip is AppKit's.** `WindowDragArea`
 > (`Sources/Bench/WindowChrome.swift:139`) only drags. Reading `AppleActionOnDoubleClick` to
