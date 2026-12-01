@@ -2,7 +2,7 @@
 title: Workbench shell — the window's chrome, the Shelf's tiles, Seal's overlay and the jar fill
 type: subsystem
 created: 2026-11-18
-updated: 2026-11-24
+updated: 2026-12-01
 sources:
   - code: Sources/App/NetRelishApp.swift
   - code: Sources/App/Workbench.swift
@@ -109,9 +109,15 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > **The clamp was not enough (measured 2026-11-30 and 12-01).** With the title-bar view
 > clamped, the window's top band still moved the window: a tab's drag started and then
 > dropped back on the tab it came from, and the window's frame had moved by the drag.
-> SwiftUI's `.windowBackgroundDragBehavior(.disabled)` did not stop it. The tab strip now
-> sets the window's `isMovable` false while the pointer is over the tabs
-> (`Sources/Bench/TabStrip.swift`, `body`). Don't remove it: the band is still there.
+> SwiftUI's `.windowBackgroundDragBehavior(.disabled)` did not stop it.
+>
+> **Hold the window by default, not on hover (2026-12-01).** #121 set `isMovable` false while
+> the pointer was over the tabs. On main a UI test's press came with the pointer and beat that
+> hover once, and the tab dropped back on itself again. Now the window is held still
+> (`isMovable` false) from the moment a `WindowDragArea` lands in it, and lets go only while
+> the pointer is over one (`Sources/Bench/WindowChrome.swift`). The tabs, the mark and "+" are
+> held before any press arrives. Don't move the hold back onto a hover over the tabs, and
+> don't remove it: the band is still there.
 
 > ⚠️ **A double-click on the title strip is AppKit's.** `WindowDragArea`
 > (`Sources/Bench/WindowChrome.swift:139`) only drags. Reading `AppleActionOnDoubleClick` to

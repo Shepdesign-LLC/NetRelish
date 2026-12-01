@@ -137,8 +137,10 @@ enum WindowButtons {
         // window's frame has moved by the drag itself (its x at -180). The band moved the window
         // under the pointer. SwiftUI's `.windowBackgroundDragBehavior(.disabled)` changed
         // nothing (#121's first commit), so the move is AppKit's own. The fix is not a frame
-        // change here: TabStrip sets `isMovable` false while the pointer is over the tabs, the
-        // one switch AppKit reads for every title-bar or background move.
+        // change here but `isMovable`, the one switch AppKit reads for every title-bar or
+        // background move: the window is held still by default and lets go only while the
+        // pointer is over an empty stretch (`WindowDragArea`). #121 held it on the tabs' own
+        // hover instead, and on main a test's press beat that hover once (2026-12-01).
         if titlebar.frame.height < container.bounds.height {
             var frame = container.bounds
             frame.size.width = min(frame.size.width, NRShell.markLeading)
@@ -163,11 +165,50 @@ enum WindowButtons {
 
 /// An empty stretch of the title strip: dragging it moves the window. A double-click on the
 /// strip is left to AppKit's title bar, which applies System Settings › Desktop & Dock itself.
+///
+/// These stretches are the only places the window moves from. AppKit moves a hidden-title-bar
+/// window on a press and drag anywhere in the title bar's band, and the tab chips sit in that
+/// band, so a tab's drag carried the window along and dropped back on its own tab
+/// (`WindowButtons.place` has the measurement). So the window is held still (`isMovable`
+/// false) from the moment one of these lands in it, and lets go only while the pointer is over
+/// one of them. The tabs, the mark and "+" are held already when a press arrives, so nothing
+/// has to switch on in time. The tab strip held the window on its own hover before, and a
+/// press that came with the pointer, as a UI test's does, could beat it (main, 2026-12-01).
 struct WindowDragArea: View {
+    @State private var window = WindowHandle()
+
     var body: some View {
         Color.clear
             .contentShape(Rectangle())
             .gesture(WindowDragGesture())
+            .onHover { inside in window.object?.isMovable = inside }
+            .background(WindowProbe { landed in
+                window.object = landed
+                landed?.isMovable = false
+            })
             .accessibilityHidden(true)
+    }
+}
+
+/// A weak hold on the window a view is in, kept in the view's state without redrawing it.
+@MainActor final class WindowHandle {
+    weak var object: NSWindow?
+}
+
+/// Says when a view lands in a window (or leaves every window, with nil). It never takes a
+/// click.
+private struct WindowProbe: NSViewRepresentable {
+    let onWindow: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> WindowProbeView {
+        let view = WindowProbeView()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ nsView: WindowProbeView, context: Context) {}
+
+    static func dismantleNSView(_ nsView: WindowProbeView, coordinator: ()) {
+        nsView.onWindow = nil
     }
 }
