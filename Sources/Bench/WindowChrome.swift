@@ -130,12 +130,15 @@ enum WindowButtons {
         // window with .fullSizeContentView, so it predates the facelift and no clamp here
         // removes it; the block above only grows it by the point or two a lower-centred button
         // needs. A tab chip's hit area is the full 44pt slot, so its centre sits inside that
-        // band. Measured 2026-11-30, once the tab drags used the mouse idiom: the drag starts,
-        // then lands on the very tab it started from, because the band moved the window under
-        // the pointer (RearrangingUITests, the drag trace). The fix is not a frame change here:
-        // the main window opts out of being moved by its background
-        // (`.windowBackgroundDragBehavior(.disabled)` in NetRelishApp), so only a
-        // `WindowDragArea` moves it.
+        // band.
+        //
+        // Measured 2026-11-30 and 12-01, once the tab drags used the mouse idiom: a tab's drag
+        // starts, then drops back on the tab it started from, and after a tab→jar drag the
+        // window's frame has moved by the drag itself (its x at -180). The band moved the window
+        // under the pointer. SwiftUI's `.windowBackgroundDragBehavior(.disabled)` changed
+        // nothing (#121's first commit), so the move is AppKit's own. The fix is not a frame
+        // change here: TabStrip sets `isMovable` false while the pointer is over the tabs, the
+        // one switch AppKit reads for every title-bar or background move.
         if titlebar.frame.height < container.bounds.height {
             var frame = container.bounds
             frame.size.width = min(frame.size.width, NRShell.markLeading)

@@ -98,16 +98,6 @@ struct NetRelishApp: App {
         // The title strip is the top of the window (manifest v2.1 §10): no title bar of the
         // system's over it, only its three buttons.
         .windowStyle(.hiddenTitleBar)
-        // Only the strip's empty stretches move the window: each is a `WindowDragArea`, which
-        // carries its own `WindowDragGesture` (Sources/Bench/WindowChrome.swift). Left
-        // `.automatic`, a hidden title bar lets the window's whole top band move it too, and that
-        // band covers the centre of every tab chip. A press there then started the tab's drag
-        // AND moved the window under the pointer, so the drop always landed back on the tab it
-        // started from. CI measured exactly that on 2026-11-30: "picked up Invoice terms → over
-        // tab Invoice terms → dropped on tab Invoice terms", for a drag aimed at another tab and
-        // for one aimed at a jar on the Shelf (RearrangingUITests). A Brine row, below the band,
-        // never moved the window, which is why its drag was the one that worked.
-        .windowBackgroundDragBehavior(.disabled)
         .defaultSize(width: 1440, height: 900)
         .commands {
             // Jars menu: ⌘1–9 switch jars (manifest §8 Shelf).
