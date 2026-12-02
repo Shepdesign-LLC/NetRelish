@@ -90,14 +90,9 @@ struct TabStrip: View {
     var body: some View {
         HStack(spacing: 0) {
             if let jar = workbench.activeJar, workbench.activeSmartJar == nil {
+                // The window is already held still over the tabs: only the empty stretches
+                // (WindowDragArea) let it move, so a tab's drag never carries the window along.
                 strip(for: jar)
-                    // The window holds still while the pointer is over the tabs. The tabs sit in
-                    // the hidden title bar's band, where AppKit moves the window on a press and
-                    // drag, so a tab's drag also carried the window along and dropped back on
-                    // its own tab (WindowButtons.place has the measurement). Everywhere else,
-                    // the empty stretches included, the window moves as before.
-                    .onHover { inside in workbench.mainWindow?.isMovable = !inside }
-                    .onDisappear { workbench.mainWindow?.isMovable = true }
                 newTabButton
                     .padding(.leading, 2)
             }
