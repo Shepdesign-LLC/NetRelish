@@ -34,8 +34,6 @@
 	<string>$(NR_TIMESTAMP_URL)</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<key>NSAllowsArbitraryLoadsInWebContent</key>
-		<true/>
 		<key>NSExceptionDomains</key>
 		<dict>
 			<key>timestamp.digicert.com</key>
