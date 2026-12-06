@@ -115,7 +115,7 @@ cd tests && ZEST_CHROMIUM=… node offline.js   # gate 2: each tool with every o
   the flat Resources group. The Zest window adds it as one folder reference.
 - **Vendored, pinned, on every surface.** Every page loads its fonts and
   libraries from `vendor/` on its own origin, on the web and in the app: no
-  font host, no CDN. `vendor/` holds DOMPurify 3.4.17, KaTeX 0.16.11 and
+  font host, no CDN. `vendor/` holds DOMPurify 3.5.0, KaTeX 0.16.11 and
   Mermaid 11.17.2 (each file's sha384 equals the integrity hash in
   `apps/md/index.html`), and 38 font families as
   latin-subset woff2 from `@fontsource` / `@fontsource-variable`, only the

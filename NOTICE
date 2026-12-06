@@ -10,7 +10,7 @@ sit under Contents/Resources/Zest/vendor/, and this NOTICE beside them.
 
 1. Libraries the Zest tools use (zest/vendor/)
 
-- DOMPurify — dompurify@3.4.17
+- DOMPurify — dompurify@3.5.0
     Copyright (c) Cure53 and other contributors.
     Dual-licensed under the Apache License 2.0 or the Mozilla Public License 2.0.
     NetRelish redistributes it under the Apache License 2.0, whose full text is
