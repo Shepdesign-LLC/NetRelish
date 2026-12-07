@@ -6,6 +6,7 @@ Notable changes to NetRelish. Release notes for each preview are in `docs/releas
 
 ### Added
 - The welcome sheet: three cards on jars, Brine and Seal, shown once at the first launch and again from Help › Welcome to NetRelish (ADR 0038).
+- Unseal: right-click a sealed card, or Bench › Unseal… on its saved copy, and the page leaves its jar for Brine. Its saved copy and seal date are kept, it stops counting as proof, and sealing it again makes a new seal (ADR 0041).
 
 ## 0.6.0 — 2026-11-21
 

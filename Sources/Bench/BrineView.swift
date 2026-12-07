@@ -105,7 +105,8 @@ struct SmartJarView: View {
             grouped(workbench.brine, by: Self.groupDate(.brine)) { item, isLast in
                 keys(SmartJarRowView(title: item.title, host: item.domain, icon: Pantry.Tab(url: item.url),
                                      jar: jar(item.sunkOriginJarId), fill: fill(item.sunkOriginJarId),
-                                     when: when("Sank", item.updatedAt), action: "Restore",
+                                     // An unsealed page came here from its jar, not by sinking (ADR 0041).
+                                     when: when(item.unsealedAt != nil ? "Unsealed" : "Sank", item.updatedAt), action: "Restore",
                                      fromJar: true, hint: Self.restoreHint(jarName: restoreJar(for: item)?.name),
                                      isLast: isLast, isFocused: focusedRow == item.id) { restore(item) }, id: item.id)
                     // Drag a row onto a jar on the Shelf, or pick the jar here: it reopens there.
@@ -140,6 +141,20 @@ struct SmartJarView: View {
                                      when: when("Sealed", item.sealedAt ?? item.createdAt), action: "Open",
                                      isLast: isLast, isFocused: focusedRow == item.id) { workbench.open(item) },
                      id: item.id)
+                    // The same menu as a sealed card on a jar's board (ADR 0041). Unseal asks first.
+                    .contextMenu {
+                        if item.url != nil {
+                            Button("Open Live Page") { workbench.openLivePage(item) }
+                            Divider()
+                        }
+                        Button("Unseal…") { workbench.requestUnseal(item) }
+                    }
+                    .accessibilityActions {
+                        if item.url != nil {
+                            Button("Open Live Page") { workbench.openLivePage(item) }
+                        }
+                        Button("Unseal") { workbench.requestUnseal(item) }
+                    }
             }
         case .sinking:
             let tabs = workbench.sinkingSoon

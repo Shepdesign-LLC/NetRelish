@@ -234,6 +234,60 @@ import WebKit
         #expect(!titles.contains("Seal this page"))
         #expect(!titles.contains("Close Tab"))
     }
+
+    // MARK: Unseal (ADR 0041)
+
+    @Test("Unseal asks first, then sends the page to Brine, closes its copy, and Restore takes it home")
+    func unsealFromTheCopy() async throws {
+        let (bench, item) = try await sealedBench()
+        let jarId = try #require(item.jarId)
+        #expect(try bench.store.read { db in try bench.store.kept(db, inJar: jarId) }.map(\.id) == [item.id])
+        bench.open(item)
+        bench.requestUnsealSavedCopy()
+        #expect(bench.unsealRequest?.id == item.id)
+        #expect(bench.showingUnseal)
+
+        bench.unseal(item)
+        #expect(bench.unsealRequest == nil)
+        #expect(bench.savedCopy == nil)
+        #expect(try bench.store.read { db in try bench.store.kept(db, inJar: jarId) }.isEmpty)   // off the jar's board
+        #expect(!bench.jarItems.contains(where: { $0.id == item.id }))
+        #expect(bench.sealedItems.isEmpty)            // off Sealed
+        #expect(bench.brine.map(\.id) == [item.id])   // into Brine
+        #expect(bench.fillStatus == Workbench.unsealedLine)
+
+        let unsealed = try #require(bench.brine.first)
+        #expect(unsealed.unsealedAt != nil)
+        #expect(unsealed.sunkOriginJarId == jarId)
+        bench.restore(unsealed)
+        #expect(bench.activeTab?.jarId == jarId)
+        #expect(bench.activeTab?.url == item.url)
+    }
+
+    @Test("Only a sealed page is asked about, Cancel changes nothing, and an unsealed page isn't proof")
+    func unsealOnlyWhatIsSealed() async throws {
+        let (bench, item) = try await sealedBench()
+        let captured = try bench.store.write { db in try bench.store.root(db).capture(db, url: "https://example.com/other") }
+        bench.requestUnseal(captured)
+        #expect(bench.unsealRequest == nil)
+
+        bench.requestUnseal(item)
+        bench.showingUnseal = false                   // Cancel
+        #expect(bench.unsealRequest == nil)
+        #expect(try bench.store.read { db in try Item.fetchOne(db, key: item.id) }?.state == .sealed)
+
+        bench.unseal(item)
+        bench.exportProof(item)
+        #expect(bench.fillStatus == Workbench.notProofLine)
+    }
+
+    @Test("The Unseal question names the page and says what it costs")
+    func unsealWords() {
+        let message = Workbench.unsealMessage(title: "Invoice terms")
+        #expect(message.contains("“Invoice terms”"))
+        #expect(message.contains("Brine"))
+        #expect(message.contains("proof"))
+    }
 }
 
 /// A summarizer that always answers the same, for the Workbench's half of Seal & Summarize.

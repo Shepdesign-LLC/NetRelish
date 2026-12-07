@@ -185,6 +185,29 @@ public final class PantryStore: Sendable {
         return try Item.fetchOne(db, key: item.id) ?? sealed
     }
 
+    /// Unseal (ADR 0041): a sealed page leaves its jar and sinks into Brine. Its saved copy,
+    /// `sealedAt`, fingerprint and timestamp stay exactly as they were: nothing touches the
+    /// snapshot (non-negotiable 3). The page just stops being sealed, so it no longer counts
+    /// as proof. When it was unsealed, and the jar it left, go into `meta`, so Brine can say
+    /// so and Restore takes it back to that jar. Sealing the page again makes a new seal with
+    /// its own date and copy (Reseal); this one is never stamped again.
+    ///
+    /// Reads the item fresh. Returns the unsealed item, or nil, writing nothing, when the
+    /// item is gone or isn't sealed.
+    @discardableResult
+    public func unseal(_ db: Database, itemId: String, now: Date = Date()) throws -> Item? {
+        guard var item = try Item.fetchOne(db, key: itemId), item.state == .sealed else { return nil }
+        var meta = (item.meta.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+        if let jarId = item.jarId { meta[Tab.MetaKey.originJar] = jarId }
+        meta[Item.unsealedAtMetaKey] = ISO8601DateFormatter().string(from: now)
+        item.meta = try JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys])
+        item.state = .brined
+        item.jarId = nil
+        item.updatedAt = now
+        try item.update(db)
+        return item
+    }
+
     /// The jar a Shortcut seals into when it doesn't name one: the jar the page was last
     /// captured or sealed into, else the active jar, else the first on the Shelf.
     public func jarForSealing(_ db: Database, url: String) throws -> Jar? {
@@ -286,5 +309,18 @@ public final class PantryStore: Sendable {
     /// Sinking soon: open tabs, in any jar, in the last tenth of their shelf life.
     public func sinkingSoon(_ db: Database, now: Date = Date()) throws -> [Tab] {
         ShelfLife.sinkingSoon(try Tab.fetchAll(db), jars: try Jar.fetchAll(db), now: now)
+    }
+}
+
+extension Item {
+    /// The key inside `Item.meta` that says when a sealed page was unsealed (ADR 0041).
+    public static let unsealedAtMetaKey = "unsealedAt"
+
+    /// When this page was unsealed, if it ever was. An unsealed page no longer counts as
+    /// proof: its saved copy is kept, but nothing vouches for it any more.
+    public var unsealedAt: Date? {
+        guard let meta, let obj = try? JSONSerialization.jsonObject(with: meta) as? [String: Any],
+              let stamp = obj[Item.unsealedAtMetaKey] as? String else { return nil }
+        return ISO8601DateFormatter().date(from: stamp)
     }
 }
