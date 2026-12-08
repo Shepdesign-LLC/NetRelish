@@ -143,20 +143,25 @@ struct SmartJarView: View {
                      id: item.id)
                     // The same menu as a sealed card on a jar's board (ADR 0041, ADR 0042).
                     // Unseal asks first.
+                    // A canned jar's pages can't be unsealed (ADR 0043).
                     .contextMenu {
                         if item.url != nil {
                             Button("Open Live Page") { workbench.openLivePage(item) }
                         }
                         Button("Add Note…") { workbench.newNote(on: item) }
-                        Divider()
-                        Button("Unseal…") { workbench.requestUnseal(item) }
+                        if !workbench.isCanned(item.jarId) {
+                            Divider()
+                            Button("Unseal…") { workbench.requestUnseal(item) }
+                        }
                     }
                     .accessibilityActions {
                         if item.url != nil {
                             Button("Open Live Page") { workbench.openLivePage(item) }
                         }
                         Button("Add Note") { workbench.newNote(on: item) }
-                        Button("Unseal") { workbench.requestUnseal(item) }
+                        if !workbench.isCanned(item.jarId) {
+                            Button("Unseal") { workbench.requestUnseal(item) }
+                        }
                     }
             }
         case .sinking:

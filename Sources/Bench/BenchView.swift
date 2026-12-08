@@ -600,12 +600,22 @@ struct PanelView: View {
                 PanelRow("Open tabs", "\(workbench.tabs.count)")
                 PanelRow("Kept", "\(workbench.jarItems.count)")
             }
+            if workbench.isCanned(jar.id) || workbench.canChecks[jar.id] != nil {
+                PanelCanSection(jar: jar, workbench: workbench)
+            }
             PanelSection("Color") {
                 JarSwatches(selected: jar.tint) { workbench.setTint($0, of: jar) }
             }
             PanelSection("Do something") {
                 Button("New Tab") { workbench.newTab(in: jar.id) }.buttonStyle(.nrSecondary).nrFocusRing()
+                    .disabled(workbench.isCanned(jar.id))
                 Button("Edit Jar…") { workbench.requestEditActiveJar() }.buttonStyle(.nrSecondary).nrFocusRing()
+                if !workbench.isCanned(jar.id) {
+                    // Canning (ADR 0043): signs a record of the jar's sealed pages and locks it for good.
+                    Button("Can This Jar…") { workbench.requestCan(jar) }.buttonStyle(.nrSecondary).nrFocusRing()
+                        .disabled(!workbench.canBeCanned(jar))
+                        .help(PanelText.canHelp)
+                }
             }
         case .smartJar(let smart):
             PanelHeader(title: smart.name, subtitle: "Smart jar")
@@ -777,6 +787,44 @@ private struct PanelItemSections: View {
         guard workbench.labelRevision != before else { return }
         NRAnnounce.post(PanelText.labelRemoved(label.name))
         if refocus { labelFieldFocused = true }
+    }
+}
+
+/// A canned jar (ADR 0043): when it was canned, what signed it, and what the last check
+/// found. Checked again each time it shows.
+private struct PanelCanSection: View {
+    let jar: Jar
+    @Bindable var workbench: Workbench
+
+    var body: some View {
+        let check = workbench.canChecks[jar.id]
+        PanelSection("Canned") {
+            if let record = check?.record {
+                PanelRow("Canned", record.cannedAt.formatted(date: .abbreviated, time: .shortened))
+                PanelRow("Pages", "\(record.pages.count)")
+            }
+            if let canned = check?.canned {
+                PanelRow("Signed by", CanText.signer(canned.signer))
+                PanelRow("Fingerprint", PanelText.shortFingerprint(canned.fingerprint))
+            }
+            if let check {
+                if check.isIntact {
+                    PanelNote(CanText.intact)
+                } else {
+                    Text(CanText.broken)
+                        .font(NRType.font(NRType.fsSm, weight: .semibold)).foregroundStyle(NRColor.danger)
+                    ForEach(Array(check.problems.enumerated()), id: \.offset) { _, problem in
+                        Text(CanText.problem(problem))
+                            .font(NRType.font(NRType.fsSm)).foregroundStyle(NRColor.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else {
+                PanelNote(CanText.checking)
+            }
+            PanelNote(CanText.explainer)
+        }
+        .task(id: jar.id) { await workbench.checkCans() }
     }
 }
 
@@ -1012,6 +1060,10 @@ enum PanelText {
     // Provenance
 
     static let fingerprinting = "Working out this page’s fingerprint…"
+
+    // Canning (ADR 0043)
+
+    static let canHelp = "Sign a record of every page sealed in this jar, and lock the jar for good"
 
     // Notes (ADR 0042)
 

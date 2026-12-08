@@ -8,6 +8,7 @@ Notable changes to NetRelish. Release notes for each preview are in `docs/releas
 - The welcome sheet: three cards on jars, Brine and Seal, shown once at the first launch and again from Help › Welcome to NetRelish (ADR 0038).
 - Unseal: right-click a sealed card, or Bench › Unseal… on its saved copy, and the page leaves its jar for Brine. Its saved copy and seal date are kept, it stops counting as proof, and sealing it again makes a new seal (ADR 0041).
 - Jar notes: New Note on a jar's board, or Add Note… on a sealed page, writes a markdown note kept in the jar, with Write and Preview. A note on a sealed page stays outside its seal (ADR 0042).
+- Canning: Can This Jar… signs a record of every page sealed in a jar (Touch ID or the Mac's password) and locks the jar for good. Every canned jar is checked at launch and when it shows; anything changed, missing or added breaks its seal, by name (ADR 0043).
 
 ## 0.6.0 — 2026-11-21
 

@@ -206,6 +206,7 @@ struct ShelfView: View {
             .accessibilityAction(named: Text("Move Tab Here")) { moveTabHere(jar) }
             .accessibilityAction(named: Text("New Tab")) { _ = workbench.newTab(in: jar.id) }
             .accessibilityAction(named: Text("Edit Jar")) { editingJar = jar }
+            .accessibilityAction(named: Text("Can This Jar")) { workbench.requestCan(jar) }
             .accessibilityAction(named: Text("Move Up")) { moveJar(jar, by: -1) }
             .accessibilityAction(named: Text("Move Down")) { moveJar(jar, by: 1) }
         }
@@ -247,7 +248,11 @@ struct ShelfView: View {
 
     @ViewBuilder private func menu(for jar: Jar, at index: Int) -> some View {
         Button("New Tab in \(jar.name)") { workbench.newTab(in: jar.id) }
+            .disabled(workbench.isCanned(jar.id))
         Button("Edit Jar…") { editingJar = jar }
+        // Canning (ADR 0043): signs a record of the jar's sealed pages and locks it for good.
+        Button("Can This Jar…") { workbench.requestCan(jar) }
+            .disabled(!workbench.canBeCanned(jar))
         Picker("Color", selection: Binding(get: { jar.tint ?? "" }, set: { workbench.setTint($0, of: jar) })) {
             ForEach(JarTint.presets) { preset in
                 Label(preset.name, systemImage: "circle.fill").tint(preset.color).tag(preset.css)

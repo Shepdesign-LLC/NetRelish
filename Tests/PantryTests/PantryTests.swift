@@ -499,3 +499,167 @@ private func freshStore() throws -> PantryStore { try PantryStore(inMemory: ()) 
         #expect(Item.noteExcerpt("Title\n\n* one\n+ two\n`three`") == "one two three")
     }
 }
+
+@Suite("Canning") struct CanningTests {
+
+    private func seal(_ store: PantryStore, _ path: String, into jarId: String = "read-later") throws -> Item {
+        try store.write { db in
+            try store.sealPage(db, url: "https://example.com/\(path)", title: path.capitalized, body: "About \(path).",
+                               excerpt: nil, archive: Data("ARCHIVE \(path)".utf8), jarId: jarId, source: .browse)
+        }
+    }
+
+    /// Cans read-later with a throwaway key; returns the canned jar and the pins it used.
+    private func canReadLater(_ store: PantryStore) async throws -> (CannedJar, MemoryCanPins) {
+        let record = try store.read { db in try store.canRecord(db, jarId: "read-later").canonicalData() }
+        let signature = try await EphemeralCanSigner().sign(record)
+        let pins = MemoryCanPins()
+        let jar = try store.write { db in try store.can(db, record: record, signature: signature, pins: pins) }
+        return (jar, pins)
+    }
+
+    private func check(_ store: PantryStore, _ pins: MemoryCanPins, jarId: String = "read-later") throws -> CanCheck? {
+        try store.read { db in try store.checkCan(db, jarId: jarId, pin: pins.pin(for: jarId)) }
+    }
+
+    /// Lets a test write over a file canning marked read-only, the way someone tampering would.
+    private func unlock(_ url: URL) throws {
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: url.path)
+    }
+
+    @Test("The record lists every sealed page in order, with its copy's fingerprint, and is signed and pinned")
+    func cansAJar() async throws {
+        let store = try freshStore()
+        let first = try seal(store, "invoice")
+        let second = try seal(store, "receipt")
+        let (canned, pins) = try await canReadLater(store)
+        let record = try canned.decodedRecord()
+
+        #expect(record.jarId == "read-later")
+        #expect(record.jarName == "Read Later")
+        #expect(record.pages.map(\.id) == [first.id, second.id])
+        #expect(record.pages.first?.fingerprint == Provenance.fingerprint(of: Data("ARCHIVE invoice".utf8)))
+        #expect(canned.isSigned)
+        #expect(pins.pin(for: "read-later") == canned.pin)
+        #expect(store.isCanned("read-later"))
+        #expect(!store.isCanned("reference"))
+        #expect(try store.cans.read("read-later") == canned)
+
+        let checked = try #require(try check(store, pins))
+        #expect(checked.isIntact)
+        #expect(checked.record == record)
+        #expect(try check(store, pins, jarId: "reference") == nil, "a jar never canned isn't checked")
+    }
+
+    @Test("Canning marks the record and every saved copy read-only on disk")
+    func locksTheFiles() async throws {
+        let store = try freshStore()
+        let page = try seal(store, "invoice")
+        _ = try await canReadLater(store)
+        let copy = store.snapshots.url(for: try #require(page.snapshotPath))
+        let record = try #require(store.cans.location(of: "read-later"))
+        #expect(try FileManager.default.attributesOfItem(atPath: copy.path)[.immutable] as? Bool == true)
+        #expect(try FileManager.default.attributesOfItem(atPath: record.path)[.immutable] as? Bool == true)
+    }
+
+    @Test("A canned jar takes no new seal and gives up no page; a note can still go on a page")
+    func locked() async throws {
+        let store = try freshStore()
+        let page = try seal(store, "invoice")
+        _ = try await canReadLater(store)
+
+        #expect(throws: PantryStore.CanningError.jarIsCanned("read-later")) { try seal(store, "another") }
+        #expect(try store.write { db in try store.unseal(db, itemId: page.id) } == nil)
+        #expect(try store.read { db in try Item.fetchOne(db, key: page.id) }?.state == .sealed)
+        let note = try store.write { db in try store.addNote(db, text: "Context", jarId: "read-later", attachedTo: page.id) }
+        #expect(note.attachedTo == page.id, "notes stay outside the record")
+        #expect(try check(store, MemoryCanPins()) != nil)
+    }
+
+    @Test("A saved copy changed after canning breaks the seal, and says which page")
+    func pageChanged() async throws {
+        let store = try freshStore()
+        let page = try seal(store, "invoice")
+        let (_, pins) = try await canReadLater(store)
+        let copy = store.snapshots.url(for: try #require(page.snapshotPath))
+        try unlock(copy)
+        try Data("EDITED".utf8).write(to: copy)
+
+        #expect(try check(store, pins)?.problems == [.pageChanged("Invoice")])
+    }
+
+    @Test("A page gone from the jar, or slipped into it, breaks the seal")
+    func pagesMissingAndAdded() async throws {
+        let store = try freshStore()
+        let page = try seal(store, "invoice")
+        let other = try seal(store, "elsewhere", into: "reference")
+        let (_, pins) = try await canReadLater(store)
+        try store.write { db in
+            guard var gone = try Item.fetchOne(db, key: page.id), var slipped = try Item.fetchOne(db, key: other.id) else { return }
+            gone.jarId = "reference"
+            slipped.jarId = "read-later"
+            try gone.update(db)
+            try slipped.update(db)
+        }
+        let problems = try #require(try check(store, pins)).problems
+        #expect(problems.contains(.pageMissing("Invoice")))
+        #expect(problems.contains(.pageAdded("Elsewhere")))
+    }
+
+    @Test("A record deleted, or swapped for one signed with another key, is noticed through its pin")
+    func recordTampering() async throws {
+        let store = try freshStore()
+        _ = try seal(store, "invoice")
+        let (canned, pins) = try await canReadLater(store)
+        let file = try #require(store.cans.location(of: "read-later"))
+
+        // Swapped: the same record, signed by someone else's key.
+        let otherKey = try await EphemeralCanSigner().sign(canned.record)
+        let forged = CannedJar(record: canned.record, signature: otherKey)
+        try unlock(file)
+        try JSONEncoder().encode(forged).write(to: file)
+        #expect(try check(store, pins)?.problems == [.pinMismatch])
+
+        // Edited: the record no longer matches its own signature.
+        var bytes = canned.record
+        bytes.append(contentsOf: Array(" ".utf8))
+        let edited = CannedJar(record: bytes, signature: CanSignature(signature: canned.signature,
+                                                                      publicKey: canned.publicKey, signer: canned.signer))
+        try JSONEncoder().encode(edited).write(to: file)
+        #expect(try check(store, pins)?.problems.contains(.signatureInvalid) == true)
+
+        // Deleted: the jar reads as never canned, but its pin remembers.
+        try FileManager.default.removeItem(at: file)
+        #expect(!store.isCanned("read-later"))
+        #expect(try check(store, pins)?.problems == [.recordMissing])
+    }
+
+    @Test("Canning needs something sealed, every copy matching, and the jar unchanged while it's signed")
+    func refusals() async throws {
+        let store = try freshStore()
+        #expect(throws: PantryStore.CanningError.nothingSealed) {
+            try store.read { db in try store.canRecord(db, jarId: "read-later") }
+        }
+        #expect(throws: PantryStore.CanningError.noSuchJar) {
+            try store.read { db in try store.canRecord(db, jarId: "no-such-jar") }
+        }
+
+        let page = try seal(store, "invoice")
+        try store.write { db in
+            _ = try store.recordProvenance(db, Provenance(fingerprint: "0000"), for: page.id)
+        }
+        #expect(throws: PantryStore.CanningError.copyChanged("Invoice")) {
+            try store.read { db in try store.canRecord(db, jarId: "read-later") }
+        }
+
+        let fresh = try freshStore()
+        _ = try seal(fresh, "invoice")
+        let record = try fresh.read { db in try fresh.canRecord(db, jarId: "read-later").canonicalData() }
+        let signature = try await EphemeralCanSigner().sign(record)
+        _ = try seal(fresh, "receipt")             // sealed while the record was being signed
+        #expect(throws: PantryStore.CanningError.changedWhileSigning) {
+            try fresh.write { db in try fresh.can(db, record: record, signature: signature, pins: MemoryCanPins()) }
+        }
+        #expect(!fresh.isCanned("read-later"))
+    }
+}
