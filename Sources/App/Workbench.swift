@@ -479,6 +479,10 @@ final class Workbench {
     /// Asks where to save the proof of a sealed page, then saves it there: a one-page PDF,
     /// the saved copy itself and the timestamp token (ADR 0022).
     func exportProof(_ item: Item) {
+        // An unsealed page no longer counts as proof (ADR 0041), even from a Panel drawn
+        // before it was unsealed.
+        let current = try? store.read { db in try Item.fetchOne(db, key: item.id) }
+        guard current?.state == .sealed else { report(Self.notProofLine); return }
         pro.settle()   // a year that ran out since launch locks here, without a call
         guard pro.isUnlocked else { showingPro = true; return }
         guard let provenance = provenance(of: item), let path = item.snapshotPath else {
@@ -1652,6 +1656,65 @@ final class Workbench {
     /// A link clicked inside a saved copy: the live page, in a new tab in the copy's jar.
     func openLink(_ url: URL, from item: Item) {
         newTab(url: url.absoluteString, in: item.jarId.flatMap { id in jars.first { $0.id == id }?.id })   // it leaves the copy
+    }
+
+    // MARK: Unseal (ADR 0041)
+
+    /// The sealed page the Unseal question is about, or nil. A sealed card's menu, its
+    /// VoiceOver action and Bench › Unseal… set it; the window asks, because an unsealed
+    /// page can't go back into the seal it left.
+    var unsealRequest: Item?
+
+    /// Whether the Unseal question is up: the dialog's binding. Dismissing it forgets the page.
+    var showingUnseal: Bool {
+        get { unsealRequest != nil }
+        set { if !newValue { unsealRequest = nil } }
+    }
+
+    /// Asks before unsealing a sealed page. Anything else isn't sealed, so there's nothing to ask.
+    func requestUnseal(_ item: Item) {
+        guard item.state == .sealed else { return }
+        unsealRequest = item
+    }
+
+    /// Bench › Unseal…: the page whose saved copy is in front.
+    func requestUnsealSavedCopy() {
+        if let savedCopy { requestUnseal(savedCopy) }
+    }
+
+    /// Unseals a page: it leaves its jar for Brine with its saved copy kept, and stops
+    /// counting as proof (`PantryStore.unseal`). Its saved copy or a comparison of it, if
+    /// showing, goes, since it's no longer a seal.
+    func unseal(_ item: Item) {
+        unsealRequest = nil
+        let itemId = item.id
+        do {
+            guard try store.write({ db in try store.unseal(db, itemId: itemId) }) != nil else { return }
+            if savedCopy?.id == itemId { savedCopy = nil }
+            if let shown = comparison, shown.older.id == itemId || shown.newer.id == itemId { comparison = nil }
+            brine = (try? store.read { db in try store.root(db).brine(db) }) ?? brine
+            seeBrineIfShowing()
+            refreshSmartJars()
+            refreshKept()
+            report(Self.unsealedLine)
+        } catch {
+            log.error("unseal: \(errorKind(error), privacy: .public) \(String(describing: error), privacy: .private)")
+            report("Couldn’t unseal this page")
+        }
+    }
+
+    /// The line after Unseal, shown and said.
+    static let unsealedLine = "Unsealed into Brine"
+
+    /// Export Proof asked of a page that isn't sealed any more.
+    static let notProofLine = "This page was unsealed, so it no longer counts as proof"
+
+    /// The Unseal question's words: what happens, and why it matters.
+    static let unsealTitle = "Unseal this page?"
+    static let unsealButton = "Unseal"
+    static func unsealMessage(title: String) -> String {
+        "“\(title)” leaves its jar for Brine. Its saved copy is kept, but it stops counting as proof. "
+            + "Sealing the page again makes a new seal, dated the day you seal it."
     }
 
     /// The archive bytes for a sealed item, or nil if the file is gone.

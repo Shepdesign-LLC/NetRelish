@@ -282,3 +282,82 @@ private func freshStore() throws -> PantryStore { try PantryStore(inMemory: ()) 
         #expect(try store.read { db in try store.item(db, url: "https://example.com/nowhere") } == nil)
     }
 }
+
+/// Unseal (ADR 0041): a sealed page leaves its jar for Brine and stops counting as proof.
+/// Its saved copy and seal date stay exactly as Seal left them (non-negotiable 3).
+@Suite("Unseal") struct UnsealTests {
+
+    private let url = "https://example.com/invoice"
+
+    private func sealed(_ store: PantryStore) throws -> Item {
+        try store.write { db in
+            try store.sealPage(db, url: url, title: "Invoice terms", body: "Net thirty.", excerpt: nil,
+                               archive: Data("WEBARCHIVE".utf8), jarId: "read-later", source: .browse)
+        }
+    }
+
+    @Test("An unsealed page leaves its jar for Brine, remembering the jar and when")
+    func leavesTheJarForBrine() throws {
+        let store = try freshStore()
+        let item = try sealed(store)
+        let when = Date(timeIntervalSince1970: 1_800_000_000)
+        let unsealed = try #require(try store.write { db in try store.unseal(db, itemId: item.id, now: when) })
+
+        #expect(unsealed.state == .brined)
+        #expect(unsealed.jarId == nil)
+        #expect(unsealed.sunkOriginJarId == "read-later")   // Restore takes it back there
+        #expect(unsealed.unsealedAt == when)
+        let (kept, brine, sealedNow) = try store.read { db in
+            (try store.kept(db, inJar: "read-later"), try store.root(db).brine(db), try store.sealed(db))
+        }
+        #expect(kept.isEmpty)
+        #expect(brine.map(\.id) == [item.id], "Brine is the query jar == nil && state == brined")
+        #expect(sealedNow.isEmpty)
+    }
+
+    @Test("Unseal keeps the saved copy, the seal date, the text and whatever else meta holds")
+    func keepsTheCopy() throws {
+        let store = try freshStore()
+        let item = try sealed(store)
+        try store.write { db in
+            guard var noted = try Item.fetchOne(db, key: item.id) else { return }
+            noted.meta = try JSONSerialization.data(withJSONObject: ["summary": ["status": "done", "text": "Net thirty."]])
+            try noted.update(db)
+        }
+        let unsealed = try #require(try store.write { db in try store.unseal(db, itemId: item.id) })
+
+        #expect(unsealed.snapshotPath == item.snapshotPath)
+        #expect(unsealed.sealedAt == item.sealedAt)
+        #expect(unsealed.body == item.body)
+        #expect(try store.snapshots.read(try #require(unsealed.snapshotPath)) == Data("WEBARCHIVE".utf8))
+        let meta = try #require(unsealed.meta.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        #expect((meta["summary"] as? [String: Any])?["text"] as? String == "Net thirty.")
+    }
+
+    @Test("Only a sealed page unseals, once; anything else is left alone")
+    func onlySealedPagesUnseal() throws {
+        let store = try freshStore()
+        let captured = try store.write { db in try store.root(db).capture(db, url: "https://example.com/other") }
+        #expect(try store.write { db in try store.unseal(db, itemId: captured.id) } == nil)
+        #expect(try store.write { db in try store.unseal(db, itemId: "no-such-item") } == nil)
+
+        let item = try sealed(store)
+        #expect(try store.write { db in try store.unseal(db, itemId: item.id) } != nil)
+        #expect(try store.write { db in try store.unseal(db, itemId: item.id) } == nil)
+    }
+
+    @Test("Sealing the page again makes a new seal; the unsealed one is never fingerprinted or stamped again")
+    func resealIsANewSeal() throws {
+        let store = try freshStore()
+        let first = try sealed(store)
+        _ = try store.write { db in try store.unseal(db, itemId: first.id) }
+        let second = try sealed(store)
+
+        #expect(second.id != first.id)
+        #expect(try store.read { db in try store.seals(db, url: url) }.map(\.id) == [second.id])
+        #expect(try store.read { db in try store.awaitingProvenance(db, stamping: true) }.map(\.id) == [second.id])
+        let old = try #require(try store.read { db in try Item.fetchOne(db, key: first.id) })
+        #expect(old.state == .brined)
+        #expect(old.unsealedAt != nil)
+    }
+}

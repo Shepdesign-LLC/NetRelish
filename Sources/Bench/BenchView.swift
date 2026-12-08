@@ -705,6 +705,10 @@ private struct PanelItemSections: View {
                 if let sealed = item.sealedAt {
                     PanelRow("Sealed", sealed.formatted(date: .abbreviated, time: .shortened))
                 }
+                // Once unsealed, the page keeps its seal date but no longer counts as proof (ADR 0041).
+                if let unsealed = item.unsealedAt {
+                    PanelRow("Unsealed", unsealed.formatted(date: .abbreviated, time: .shortened))
+                }
             }
             PanelSummarySection(item: item, workbench: workbench)
             if item.state == .sealed, item.url != nil {

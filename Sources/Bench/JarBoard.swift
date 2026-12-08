@@ -106,11 +106,26 @@ struct JarBoard: View {
                         section("Kept", count: kept.count) {
                             ForEach(kept) { item in
                                 KeptCard(item: item, paint: paint) { workbench.open(item) }
+                                    // A sealed card's right-click menu: the live page, and
+                                    // Unseal, which asks first (ADR 0041). From the keyboard,
+                                    // open the card and use Bench › Unseal….
+                                    .contextMenu {
+                                        if item.state == .sealed {
+                                            if item.url != nil {
+                                                Button("Open Live Page") { workbench.openLivePage(item) }
+                                                Divider()
+                                            }
+                                            Button("Unseal…") { workbench.requestUnseal(item) }
+                                        }
+                                    }
                                     // A sealed card opens its saved copy; the live page is one
-                                    // action away, under the name ⌘K gives it.
+                                    // action away, under the name ⌘K gives it, and so is Unseal.
                                     .accessibilityActions {
                                         if item.state == .sealed && item.url != nil {
                                             Button("Open Live Page") { workbench.openLivePage(item) }
+                                        }
+                                        if item.state == .sealed {
+                                            Button("Unseal") { workbench.requestUnseal(item) }
                                         }
                                     }
                             }

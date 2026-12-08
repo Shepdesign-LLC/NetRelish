@@ -171,6 +171,10 @@ struct NetRelishApp: App {
                     .disabled(workbench.pageInFront == nil)
                 Button("Seal") { Task { await workbench.sealActiveTab() } }.keyboardShortcut("s", modifiers: .command)
                     .disabled(workbench.pageInFront == nil)
+                // A sealed card's menu needs a pointer: this unseals the saved copy in front, so
+                // the keyboard gets there by opening the card first (ADR 0041, ADR 0036).
+                Button("Unseal…") { workbench.requestUnsealSavedCopy() }
+                    .disabled(workbench.savedCopy?.state != .sealed)
                 Button(workbench.isReading ? "Back to the Page" : "Reader View") { Task { await workbench.toggleReader() } }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                     .disabled(workbench.pageInFront == nil)
@@ -467,6 +471,15 @@ struct ContentView: View {
         .task { workbench.welcomeAtFirstLaunch() }
         .sheet(isPresented: $workbench.showingWelcome, onDismiss: { workbench.welcomeClosed() }) {
             WelcomeSheet { start in workbench.closeWelcome(start: start) }
+        }
+        // Unseal (ADR 0041) asks first: it can't be taken back, and the page stops counting
+        // as proof. A sealed card's menu, its VoiceOver action and Bench › Unseal… ask here.
+        .confirmationDialog(Workbench.unsealTitle, isPresented: $workbench.showingUnseal,
+                            titleVisibility: .visible, presenting: workbench.unsealRequest) { item in
+            Button(Workbench.unsealButton, role: .destructive) { workbench.unseal(item) }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text(Workbench.unsealMessage(title: KeptCard.displayTitle(item)))
         }
     }
 
