@@ -78,8 +78,9 @@ enum UITestFixture {
 
     /// The fixture's Workbench, or nil when this isn't the fixture's launch. An in-memory
     /// Pantry, defaults in a suite of their own (emptied first), a Keychain service of its own,
-    /// no Share inbox, no summarizer, no timestamp authority and Pro unlocked without StoreKit:
-    /// nothing here reads what you keep or reaches the network.
+    /// canning that signs with a throwaway key and pins in memory (ADR 0043), no Share inbox,
+    /// no summarizer, no timestamp authority and Pro unlocked without StoreKit: nothing here
+    /// reads what you keep or reaches the network.
     @MainActor
     static func makeWorkbench() -> Workbench? {
         guard isOn else { return nil }
@@ -97,7 +98,8 @@ enum UITestFixture {
         let workbench = Workbench(store: store,
                                   vault: VaultStore(service: "com.shepdesign.netrelish.vault.uitest"),
                                   inbox: nil, summarizer: nil, timestamps: nil,
-                                  pro: ProStore(unlocked: true), defaults: defaults)
+                                  pro: ProStore(unlocked: true), defaults: defaults,
+                                  canSigner: EphemeralCanSigner(), canPins: MemoryCanPins())
         stock(workbench)
         return workbench
     }
