@@ -175,6 +175,11 @@ struct NetRelishApp: App {
                 // the keyboard gets there by opening the card first (ADR 0041, ADR 0036).
                 Button("Unseal…") { workbench.requestUnsealSavedCopy() }
                     .disabled(workbench.savedCopy?.state != .sealed)
+                // A note on the sealed page in front, else in the jar you're in (ADR 0042): the
+                // keyboard's way to a card's Add Note… and to the board's New Note.
+                Button(workbench.savedCopy?.state == .sealed ? "Add Note to This Page…" : "New Note…") { workbench.newNote() }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+                    .disabled(!workbench.canAddNote)
                 Button(workbench.isReading ? "Back to the Page" : "Reader View") { Task { await workbench.toggleReader() } }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                     .disabled(workbench.pageInFront == nil)
@@ -480,6 +485,21 @@ struct ContentView: View {
             Button("Cancel", role: .cancel) {}
         } message: { item in
             Text(Workbench.unsealMessage(title: KeptCard.displayTitle(item)))
+        }
+        // Jar notes (ADR 0042): the editor, for a new note or one already kept. Its own
+        // Delete Note… asks inside it; a note card's Delete Note… asks here.
+        .sheet(item: $workbench.noteDraft) { draft in
+            NoteSheet(draft: draft,
+                      pageTitle: workbench.page(id: draft.attachedTo).map(KeptCard.displayTitle),
+                      save: { text in workbench.saveNote(draft, text: text) },
+                      delete: draft.noteId.map { id in { workbench.deleteNote(id) } })
+        }
+        .confirmationDialog(Workbench.deleteNoteTitle, isPresented: $workbench.showingDeleteNote,
+                            titleVisibility: .visible, presenting: workbench.noteToDelete) { note in
+            Button(Workbench.deleteNoteButton, role: .destructive) { workbench.deleteNote(note.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { note in
+            Text(Workbench.deleteNoteMessage(title: KeptCard.displayTitle(note)))
         }
     }
 
