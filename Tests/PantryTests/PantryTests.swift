@@ -361,3 +361,140 @@ private func freshStore() throws -> PantryStore { try PantryStore(inMemory: ()) 
         #expect(old.unsealedAt != nil)
     }
 }
+
+@Suite("Jar notes") struct JarNoteTests {
+
+    private func sealed(_ store: PantryStore) throws -> Item {
+        try store.write { db in
+            try store.sealPage(db, url: "https://example.com/invoice", title: "Invoice terms", body: "Net thirty.",
+                               excerpt: nil, archive: Data("WEBARCHIVE".utf8), jarId: "read-later", source: .browse)
+        }
+    }
+
+    @Test("A note is kept in its jar, named by its first line, and never sinks into Brine")
+    func keptInTheJar() throws {
+        let store = try freshStore()
+        let note = try store.write { db in
+            try store.addNote(db, text: "# Pricing **call**\n\nAsk about the *annual* plan.\n- [ ] Send the deck", jarId: "reference")
+        }
+
+        #expect(note.kind == .note)
+        #expect(note.state == .jarred)
+        #expect(note.jarId == "reference")
+        #expect(note.title == "Pricing call")
+        #expect(note.excerpt == "Ask about the *annual* plan. Send the deck")
+        #expect(note.body?.hasPrefix("# Pricing") == true, "the markdown is kept as typed")
+        #expect(note.attachedTo == nil)
+        let (kept, brine, hits) = try store.read { db in
+            (try store.kept(db, inJar: "reference"), try store.root(db).brine(db), try store.search(db, "annual plan"))
+        }
+        #expect(kept.map(\.id) == [note.id])
+        #expect(brine.isEmpty)
+        #expect(hits.map(\.id) == [note.id], "the Pantry's search finds a note by what it says")
+    }
+
+    @Test("A note on a sealed page leaves the page and its seal exactly as they were")
+    func outsideTheSeal() throws {
+        let store = try freshStore()
+        let page = try sealed(store)
+        let note = try store.write { db in
+            try store.addNote(db, text: "Checked with legal", jarId: "read-later", attachedTo: page.id)
+        }
+        let after = try #require(try store.read { db in try Item.fetchOne(db, key: page.id) })
+
+        #expect(note.attachedTo == page.id)
+        #expect(after == page, "nothing about the sealed page changes")
+        #expect(try store.read { db in try store.notes(db, attachedTo: page.id) }.map(\.id) == [note.id])
+        #expect(try store.read { db in try store.sealed(db) }.map(\.id) == [page.id], "a note is never sealed by being on a page")
+    }
+
+    @Test("A page that isn't there attaches nothing")
+    func missingPage() throws {
+        let store = try freshStore()
+        let note = try store.write { db in try store.addNote(db, text: "Loose", jarId: "reference", attachedTo: "no-such-item") }
+        #expect(note.attachedTo == nil)
+        #expect(note.meta == nil)
+    }
+
+    @Test("Notes on a page come back oldest first, and only that page's")
+    func notesOnAPage() throws {
+        let store = try freshStore()
+        let page = try sealed(store)
+        let first = Date(timeIntervalSince1970: 1_800_000_000)
+        let (a, b) = try store.write { db in
+            (try store.addNote(db, text: "First", jarId: "read-later", attachedTo: page.id, now: first),
+             try store.addNote(db, text: "Second", jarId: "read-later", attachedTo: page.id, now: first.addingTimeInterval(60)))
+        }
+        _ = try store.write { db in try store.addNote(db, text: "Elsewhere", jarId: "read-later") }
+        #expect(try store.read { db in try store.notes(db, attachedTo: page.id) }.map(\.id) == [a.id, b.id])
+    }
+
+    @Test("Changing a note rewrites its text, name and card line, and keeps where it is")
+    func update() throws {
+        let store = try freshStore()
+        let page = try sealed(store)
+        let note = try store.write { db in try store.addNote(db, text: "Draft", jarId: "read-later", attachedTo: page.id) }
+        let later = Date(timeIntervalSince1970: 1_900_000_000)
+        let changed = try #require(try store.write { db in
+            try store.updateNote(db, itemId: note.id, text: "## Final\nSigned on Friday", now: later)
+        })
+
+        #expect(changed.title == "Final")
+        #expect(changed.excerpt == "Signed on Friday")
+        #expect(changed.body == "## Final\nSigned on Friday")
+        #expect(changed.updatedAt == later)
+        #expect(changed.createdAt == note.createdAt)
+        #expect(changed.attachedTo == page.id)
+        #expect(changed.jarId == "read-later")
+    }
+
+    @Test("Only a note changes or deletes as a note; a page and a sealed note are left alone")
+    func onlyNotes() throws {
+        let store = try freshStore()
+        let page = try sealed(store)
+        #expect(try store.write { db in try store.updateNote(db, itemId: page.id, text: "x") } == nil)
+        #expect(try store.write { db in try store.deleteNote(db, itemId: page.id) } == false)
+        #expect(try store.read { db in try Item.fetchOne(db, key: page.id) } == page)
+
+        // A Recipe's Seal step can seal any item, a note too: then it stays as it was sealed.
+        let note = try store.write { db in try store.addNote(db, text: "Frozen", jarId: "reference") }
+        try store.write { db in
+            guard var frozen = try Item.fetchOne(db, key: note.id) else { return }
+            frozen.state = .sealed
+            try frozen.update(db)
+        }
+        #expect(try store.write { db in try store.updateNote(db, itemId: note.id, text: "Thawed") } == nil)
+        #expect(try store.write { db in try store.deleteNote(db, itemId: note.id) } == false)
+    }
+
+    @Test("Deleting a note removes it for good, labels and search included")
+    func delete() throws {
+        let store = try freshStore()
+        let note = try store.write { db in try store.addNote(db, text: "Throwaway idea", jarId: "reference") }
+        _ = try store.write { db in try store.addLabel(db, named: "Ideas", to: note) }
+        #expect(try store.write { db in try store.deleteNote(db, itemId: note.id) })
+
+        let (gone, kept, hits, links) = try store.read { db in
+            (try Item.fetchOne(db, key: note.id), try store.kept(db, inJar: "reference"),
+             try store.search(db, "throwaway"), try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM items_labels") ?? -1)
+        }
+        #expect(gone == nil)
+        #expect(kept.isEmpty)
+        #expect(hits.isEmpty)
+        #expect(links == 0)
+        #expect(try store.write { db in try store.deleteNote(db, itemId: note.id) } == false)
+    }
+
+    @Test("A note's name and card line come from its words, without the markdown")
+    func names() {
+        #expect(Item.noteTitle("") == "Untitled note")
+        #expect(Item.noteTitle("\n\n   \n") == "Untitled note")
+        #expect(Item.noteTitle("```\ncode\n```") == "code")
+        #expect(Item.noteTitle("---\n> Quote me") == "Quote me")
+        #expect(Item.noteTitle("- [x] Ship it") == "Ship it")
+        #expect(Item.noteTitle("1. First step") == "1. First step")
+        #expect(Item.noteTitle(String(repeating: "a", count: 200)).count == 120)
+        #expect(Item.noteExcerpt("Only one line") == nil)
+        #expect(Item.noteExcerpt("Title\n\n* one\n+ two\n`three`") == "one two three")
+    }
+}

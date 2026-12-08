@@ -1625,9 +1625,14 @@ final class Workbench {
     /// active tab, which stays open behind it.
     var savedCopy: Item?
 
-    /// Opens a Pantry item. A sealed one opens its saved copy, the page as it was when sealed.
-    /// Anything else opens its tab if one is already open, else a new tab in its jar.
+    /// Opens a Pantry item. A note opens in its editor. A sealed page opens its saved copy, the
+    /// page as it was when sealed. Anything else opens its tab if one is already open, else a
+    /// new tab in its jar.
     func open(_ item: Item) {
+        if item.kind == .note {
+            editNote(item)   // a note a Recipe sealed stays as it was sealed, and doesn't open
+            return
+        }
         if item.state == .sealed, item.snapshotPath != nil {
             comparison = nil
             savedCopy = item
@@ -1715,6 +1720,162 @@ final class Workbench {
     static func unsealMessage(title: String) -> String {
         "“\(title)” leaves its jar for Brine. Its saved copy is kept, but it stops counting as proof. "
             + "Sealing the page again makes a new seal, dated the day you seal it."
+    }
+
+    // MARK: Jar notes (ADR 0042)
+
+    /// A note in the editor: one being written, or one being changed. The window shows the
+    /// editor while there is one.
+    struct NoteDraft: Identifiable, Equatable {
+        let id: String
+        /// The note being changed; nil for a new one.
+        let noteId: String?
+        /// The jar a new note goes into.
+        let jarId: String?
+        /// The sealed page a new note goes on, if any.
+        let attachedTo: String?
+        /// The text the editor opens with.
+        let text: String
+    }
+
+    /// The note the editor is open on, or nil. New Note, a card, ⌘K, a Today row and the
+    /// Panel set it; Save, Cancel and Delete clear it.
+    var noteDraft: NoteDraft?
+
+    /// Counts note saves and deletes, so what lists a page's notes reads them again.
+    private(set) var noteRevision = 0
+
+    /// Starts a note. On a sealed page (the one given, else the saved copy in front) it goes
+    /// in that page's jar and on that page; otherwise in `jarId`, else the jar you're in.
+    /// A smart jar has nowhere to keep one, so that says so instead.
+    func newNote(on page: Item? = nil, inJar jarId: String? = nil) {
+        let candidate = page ?? (jarId == nil ? savedCopy : nil)
+        let attached = candidate?.state == .sealed ? candidate : nil
+        guard let home = knownJar(attached?.jarId) ?? knownJar(jarId) ?? activeJar?.id else {
+            report(Self.noteNeedsJarLine)
+            return
+        }
+        noteDraft = NoteDraft(id: UUID().uuidString, noteId: nil, jarId: home, attachedTo: attached?.id, text: "")
+    }
+
+    /// Whether New Note has somewhere to go: a sealed page in front, or a jar.
+    var canAddNote: Bool {
+        (savedCopy?.state == .sealed && knownJar(savedCopy?.jarId) != nil) || activeJar != nil
+    }
+
+    /// Opens a note in the editor. A sealed note stays as it was sealed, so it doesn't open.
+    func editNote(_ note: Item) {
+        guard note.kind == .note, note.state != .sealed else { return }
+        noteDraft = NoteDraft(id: note.id, noteId: note.id, jarId: note.jarId, attachedTo: note.attachedTo, text: note.body ?? "")
+    }
+
+    /// Saves the editor's text: a new note, or the changed one. True once it's written; on
+    /// false the editor stays open, so nothing typed is lost. Empty text isn't a note.
+    @discardableResult
+    func saveNote(_ draft: NoteDraft, text: String) -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        do {
+            let saved: Item? = try store.write { (db: Database) -> Item? in
+                if let id = draft.noteId { return try store.updateNote(db, itemId: id, text: text) }
+                guard let jarId = draft.jarId else { return nil }
+                return try store.addNote(db, text: text, jarId: jarId, attachedTo: draft.attachedTo)
+            }
+            guard saved != nil else {
+                report(Self.noteSaveFailedLine)
+                return false
+            }
+            if noteDraft?.id == draft.id { noteDraft = nil }
+            noteRevision += 1
+            refreshSmartJars()
+            refreshKept()
+            report(draft.noteId == nil ? Self.noteAddedLine : Self.noteSavedLine)
+            return true
+        } catch {
+            log.error("saveNote: \(errorKind(error), privacy: .public) \(String(describing: error), privacy: .private)")
+            report(Self.noteSaveFailedLine)
+            return false
+        }
+    }
+
+    /// The note the Delete question is about, or nil. A note card's menu and its VoiceOver
+    /// action set it; the window asks, because a deleted note doesn't come back.
+    var noteToDelete: Item?
+
+    /// Whether the Delete question is up: the dialog's binding. Dismissing it forgets the note.
+    var showingDeleteNote: Bool {
+        get { noteToDelete != nil }
+        set { if !newValue { noteToDelete = nil } }
+    }
+
+    /// Asks before deleting a note. Anything else isn't a note, so there's nothing to ask.
+    func requestDeleteNote(_ note: Item) {
+        guard note.kind == .note, note.state != .sealed else { return }
+        noteToDelete = note
+    }
+
+    /// Deletes a note for good (`PantryStore.deleteNote`), and closes it if it's in the
+    /// editor. True once it's gone.
+    @discardableResult
+    func deleteNote(_ noteId: String) -> Bool {
+        noteToDelete = nil
+        do {
+            guard try store.write({ db in try store.deleteNote(db, itemId: noteId) }) else { return false }
+            if noteDraft?.noteId == noteId { noteDraft = nil }
+            noteRevision += 1
+            refreshSmartJars()
+            refreshKept()
+            report(Self.noteDeletedLine)
+            return true
+        } catch {
+            log.error("deleteNote: \(errorKind(error), privacy: .public) \(String(describing: error), privacy: .private)")
+            report(Self.noteDeleteFailedLine)
+            return false
+        }
+    }
+
+    /// A page's notes, oldest first. Reads again after every note save and delete.
+    func notes(attachedTo page: Item) -> [Item] {
+        _ = noteRevision   // so a view listing them is redrawn when they change
+        let pageId = page.id
+        return (try? store.read { db in try store.notes(db, attachedTo: pageId) }) ?? []
+    }
+
+    /// The page a note is on, if it's on one that's still in the Pantry.
+    func page(of note: Item) -> Item? {
+        page(id: note.attachedTo)
+    }
+
+    /// The Pantry item with this id, if there is one.
+    func page(id: String?) -> Item? {
+        guard let id else { return nil }
+        return try? store.read { db in try Item.fetchOne(db, key: id) }
+    }
+
+    /// How many notes each page on the board has, by page id: the notes this jar keeps.
+    var noteCounts: [String: Int] {
+        jarItems.reduce(into: [:]) { counts, item in
+            if item.kind == .note, let pageId = item.attachedTo { counts[pageId, default: 0] += 1 }
+        }
+    }
+
+    /// The jar with this id, if it's still on the Shelf.
+    private func knownJar(_ id: String?) -> String? {
+        id.flatMap { id in jars.first { $0.id == id }?.id }
+    }
+
+    /// The lines after a note is saved or deleted, shown and said.
+    static let noteAddedLine = "Note added"
+    static let noteSavedLine = "Note saved"
+    static let noteDeletedLine = "Note deleted"
+    static let noteSaveFailedLine = "Couldn’t save this note"
+    static let noteDeleteFailedLine = "Couldn’t delete this note"
+    static let noteNeedsJarLine = "Open a jar to add a note to it"
+
+    /// The Delete question's words.
+    static let deleteNoteTitle = "Delete this note?"
+    static let deleteNoteButton = "Delete"
+    static func deleteNoteMessage(title: String) -> String {
+        "“\(title)” is deleted for good. Notes never go to Brine."
     }
 
     /// The archive bytes for a sealed item, or nil if the file is gone.

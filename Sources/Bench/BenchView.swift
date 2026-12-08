@@ -717,6 +717,9 @@ private struct PanelItemSections: View {
             if item.state == .sealed, item.snapshotPath != nil {
                 PanelProofSection(item: item, workbench: workbench)
             }
+            if item.state == .sealed {
+                PanelNotesSection(item: item, workbench: workbench)
+            }
             PanelSection("Labels") {
                 ForEach(labels) { label in
                     HStack(spacing: NRSpace.sp2) {
@@ -774,6 +777,37 @@ private struct PanelItemSections: View {
         guard workbench.labelRevision != before else { return }
         NRAnnounce.post(PanelText.labelRemoved(label.name))
         if refocus { labelFieldFocused = true }
+    }
+}
+
+/// A sealed page's notes (ADR 0042): written after the seal and kept outside it. Each opens
+/// in the editor; Add Note… starts another on this page.
+private struct PanelNotesSection: View {
+    let item: Item
+    @Bindable var workbench: Workbench
+
+    var body: some View {
+        let notes = workbench.notes(attachedTo: item)
+        PanelSection("Notes") {
+            ForEach(notes) { note in
+                Button { workbench.editNote(note) } label: {
+                    Text(KeptCard.displayTitle(note))
+                        .font(NRType.font(NRType.fsSm, weight: .medium)).foregroundStyle(NRColor.fg)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .nrFocusRing()
+                .help(PanelText.openNoteHelp)
+                .accessibilityHint(PanelText.openNoteHelp)
+            }
+            if notes.isEmpty {
+                PanelNote(PanelText.noNotes)
+            }
+            Button("Add Note…") { workbench.newNote(on: item) }
+                .buttonStyle(.nrSecondary).nrFocusRing()
+        }
     }
 }
 
@@ -978,6 +1012,11 @@ enum PanelText {
     // Provenance
 
     static let fingerprinting = "Working out this page’s fingerprint…"
+
+    // Notes (ADR 0042)
+
+    static let noNotes = "Notes you add here stay outside the seal, so they never change what this page proves."
+    static let openNoteHelp = "Opens the note"
     static let exportProofHelp = "Save a PDF, the saved copy and its timestamp, so anyone can check what this page said and when"
 
     /// The first and last eight characters, enough to compare by eye; the proof has it whole.

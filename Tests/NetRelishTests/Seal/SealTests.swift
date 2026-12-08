@@ -288,6 +288,47 @@ import WebKit
         #expect(message.contains("Brine"))
         #expect(message.contains("proof"))
     }
+
+    @Test("A note added on a saved copy goes on that page, in its jar, and leaves the seal alone")
+    func noteOnTheCopy() async throws {
+        let (bench, item) = try await sealedBench()
+        let jarId = try #require(item.jarId)
+        bench.open(item)
+        #expect(bench.canAddNote)
+
+        bench.newNote()                              // Bench › Add Note to This Page…
+        let draft = try #require(bench.noteDraft)
+        #expect(draft.attachedTo == item.id)
+        #expect(draft.jarId == jarId)
+        #expect(bench.saveNote(draft, text: "Checked the clause with legal"))
+        #expect(bench.fillStatus == Workbench.noteAddedLine)
+
+        let notes = bench.notes(attachedTo: item)
+        #expect(notes.map(\.title) == ["Checked the clause with legal"])
+        #expect(notes.first?.jarId == jarId)
+        #expect(bench.noteCounts[item.id] == 1)
+        #expect(bench.page(of: try #require(notes.first))?.id == item.id)
+        // The seal itself is untouched: still sealed, same copy, same date, same words.
+        let page = try #require(try bench.store.read { db in try Item.fetchOne(db, key: item.id) })
+        #expect(page.state == .sealed)
+        #expect(page.sealedAt == item.sealedAt)
+        #expect(page.snapshotPath == item.snapshotPath)
+        #expect(page.body == item.body)
+        #expect(page.jarId == item.jarId)
+        #expect(bench.sealedItems.map(\.id) == [item.id])
+    }
+
+    @Test("A page's notes stay in its jar when the page is unsealed")
+    func notesOutliveUnseal() async throws {
+        let (bench, item) = try await sealedBench()
+        bench.newNote(on: item)
+        let draft = try #require(bench.noteDraft)
+        #expect(bench.saveNote(draft, text: "Why we kept this"))
+        bench.unseal(item)
+
+        #expect(bench.notes(attachedTo: item).count == 1)
+        #expect(bench.jarItems.contains { $0.kind == .note })
+    }
 }
 
 /// A summarizer that always answers the same, for the Workbench's half of Seal & Summarize.

@@ -141,18 +141,21 @@ struct SmartJarView: View {
                                      when: when("Sealed", item.sealedAt ?? item.createdAt), action: "Open",
                                      isLast: isLast, isFocused: focusedRow == item.id) { workbench.open(item) },
                      id: item.id)
-                    // The same menu as a sealed card on a jar's board (ADR 0041). Unseal asks first.
+                    // The same menu as a sealed card on a jar's board (ADR 0041, ADR 0042).
+                    // Unseal asks first.
                     .contextMenu {
                         if item.url != nil {
                             Button("Open Live Page") { workbench.openLivePage(item) }
-                            Divider()
                         }
+                        Button("Add Note…") { workbench.newNote(on: item) }
+                        Divider()
                         Button("Unseal…") { workbench.requestUnseal(item) }
                     }
                     .accessibilityActions {
                         if item.url != nil {
                             Button("Open Live Page") { workbench.openLivePage(item) }
                         }
+                        Button("Add Note") { workbench.newNote(on: item) }
                         Button("Unseal") { workbench.requestUnseal(item) }
                     }
             }

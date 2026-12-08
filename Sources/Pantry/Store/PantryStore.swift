@@ -208,6 +208,66 @@ public final class PantryStore: Sendable {
         return item
     }
 
+    // MARK: Jar notes (ADR 0042)
+
+    /// A note you write in a jar (ADR 0042): markdown, kept as the item's body. Its first line
+    /// names it and the lines after show on its card, so the Pantry's search finds it like
+    /// anything else. On a sealed page it only says so, in its own `meta`: the page itself is
+    /// never touched, so a note written later is never part of that seal (non-negotiable 3)
+    /// and can't pass for something that was sealed. A page that isn't there attaches nothing.
+    @discardableResult
+    public func addNote(_ db: Database, text: String, jarId: String, attachedTo pageId: String? = nil,
+                        now: Date = Date()) throws -> Item {
+        var meta: Data?
+        if let pageId, try Item.fetchOne(db, key: pageId) != nil {
+            meta = try JSONSerialization.data(withJSONObject: [Item.attachedToMetaKey: pageId], options: [.sortedKeys])
+        }
+        var item = Item(
+            body: text,
+            createdAt: now,
+            excerpt: Item.noteExcerpt(text),
+            kind: .note,
+            meta: meta,
+            source: .browse,
+            state: .jarred,
+            title: Item.noteTitle(text),
+            updatedAt: now,
+            jarId: jarId
+        )
+        try item.insert(db)
+        return item
+    }
+
+    /// Rewrites a note: its text, and the name and card lines that come from it. Reads the
+    /// note fresh. Returns nil, writing nothing, for anything that isn't a note, and for a
+    /// note a Recipe has sealed, which stays as it was sealed.
+    @discardableResult
+    public func updateNote(_ db: Database, itemId: String, text: String, now: Date = Date()) throws -> Item? {
+        guard var item = try Item.fetchOne(db, key: itemId), item.kind == .note, item.state != .sealed else { return nil }
+        item.body = text
+        item.title = Item.noteTitle(text)
+        item.excerpt = Item.noteExcerpt(text)
+        item.updatedAt = now
+        try item.update(db)
+        return item
+    }
+
+    /// Deletes a note for good; its labels go with it. Only a note, and never a sealed one:
+    /// pages sink into Brine instead, and a seal is never undone. True when it's gone.
+    @discardableResult
+    public func deleteNote(_ db: Database, itemId: String) throws -> Bool {
+        guard let item = try Item.fetchOne(db, key: itemId), item.kind == .note, item.state != .sealed else { return false }
+        return try item.delete(db)
+    }
+
+    /// The notes on one page, oldest first, from any jar.
+    public func notes(_ db: Database, attachedTo pageId: String) throws -> [Item] {
+        try Item.filter(Item.Columns.kind == ItemKind.note)
+            .order(Item.Columns.createdAt, Item.Columns.id)
+            .fetchAll(db)
+            .filter { $0.attachedTo == pageId }
+    }
+
     /// The jar a Shortcut seals into when it doesn't name one: the jar the page was last
     /// captured or sealed into, else the active jar, else the first on the Shelf.
     public func jarForSealing(_ db: Database, url: String) throws -> Jar? {
@@ -322,5 +382,49 @@ extension Item {
         guard let meta, let obj = try? JSONSerialization.jsonObject(with: meta) as? [String: Any],
               let stamp = obj[Item.unsealedAtMetaKey] as? String else { return nil }
         return ISO8601DateFormatter().date(from: stamp)
+    }
+}
+
+extension Item {
+    /// The key inside a note's `meta` that names the page it's on (ADR 0042).
+    public static let attachedToMetaKey = "attachedTo"
+
+    /// The id of the page this note is on, if it's on one.
+    public var attachedTo: String? {
+        guard kind == .note, let meta,
+              let obj = try? JSONSerialization.jsonObject(with: meta) as? [String: Any] else { return nil }
+        return obj[Item.attachedToMetaKey] as? String
+    }
+
+    /// What a note is called: its first line with the markdown marks taken off, so
+    /// "# Pricing **call**" is "Pricing call". "Untitled note" when there are no words yet.
+    public static func noteTitle(_ text: String) -> String {
+        let lines = text.components(separatedBy: .newlines)
+        guard let first = lines.lazy.map(plainNoteLine).first(where: { !$0.isEmpty }) else { return "Untitled note" }
+        return first.count > 120 ? String(first.prefix(119)) + "…" : first
+    }
+
+    /// The words after a note's first line, as one line for its card, or nil when there
+    /// are none.
+    public static func noteExcerpt(_ text: String) -> String? {
+        let lines = text.components(separatedBy: .newlines).map(plainNoteLine).filter { !$0.isEmpty }
+        guard lines.count > 1 else { return nil }
+        let rest = lines.dropFirst().joined(separator: " ")
+        return rest.count > 280 ? String(rest.prefix(279)) + "…" : rest
+    }
+
+    /// One line of a note without its markdown: no heading or quote marks, no list or
+    /// to-do markers, no bold or code marks. A fence or a rule is no words at all.
+    static func plainNoteLine(_ line: String) -> String {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("```") || text.allSatisfy({ $0 == "-" || $0 == "*" || $0 == "_" }) { return "" }
+        for prefix in ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] "] where text.hasPrefix(prefix) {
+            text.removeFirst(prefix.count)
+        }
+        while text.hasPrefix("#") || text.hasPrefix(">") { text.removeFirst() }
+        text = text.trimmingCharacters(in: .whitespaces)
+        for prefix in ["- ", "* ", "+ "] where text.hasPrefix(prefix) { text.removeFirst(prefix.count) }
+        for mark in ["**", "__", "`"] { text = text.replacingOccurrences(of: mark, with: "") }
+        return text.trimmingCharacters(in: .whitespaces)
     }
 }

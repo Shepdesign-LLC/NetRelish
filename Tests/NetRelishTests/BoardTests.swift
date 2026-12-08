@@ -173,3 +173,133 @@ import Testing
         #expect(JarPaint(css: sky.css).oklch == OKLCH(sky.css))
     }
 }
+
+/// Jar notes on the Bench (ADR 0042): where New Note puts one, what the editor saves, and
+/// Delete, which asks first. The editor is a view; the Workbench decides.
+@Suite("Jar notes") @MainActor struct JarNoteBenchTests {
+
+    private func bench() throws -> Workbench {
+        let defaults = try #require(UserDefaults(suiteName: "netrelish.tests.\(UUID().uuidString)"))
+        return Workbench(store: try PantryStore(), defaults: defaults)
+    }
+
+    @Test("New Note writes a note into the jar; opening it opens the editor, not a tab")
+    func newNoteInTheJar() throws {
+        let bench = try bench()
+        bench.newJar(name: "Ash", tint: nil, shelfLifeDays: 3)
+        let jar = try #require(bench.activeJar)
+        bench.newNote(inJar: jar.id)
+        let draft = try #require(bench.noteDraft)
+        #expect(draft.noteId == nil && draft.jarId == jar.id && draft.attachedTo == nil)
+
+        #expect(bench.saveNote(draft, text: "# Plan\nCall the bakery"))
+        #expect(bench.noteDraft == nil)
+        let note = try #require(bench.jarItems.first { $0.kind == .note })
+        #expect(note.title == "Plan")
+        #expect(bench.keptCounts[jar.id] == 1)
+
+        let tabs = bench.tabs.count
+        bench.open(note)
+        #expect(bench.noteDraft?.noteId == note.id)
+        #expect(bench.noteDraft?.text == "# Plan\nCall the bakery")
+        #expect(bench.tabs.count == tabs)
+        #expect(bench.savedCopy == nil)
+    }
+
+    @Test("Changing a note saves over it; empty text isn't saved, and the editor stays open")
+    func editAndEmpty() throws {
+        let bench = try bench()
+        bench.newJar(name: "Ash", tint: nil, shelfLifeDays: 3)
+        bench.newNote()
+        let draft = try #require(bench.noteDraft)
+        #expect(!bench.saveNote(draft, text: "  \n "))
+        #expect(bench.noteDraft == draft)
+        #expect(bench.saveNote(draft, text: "First"))
+
+        let note = try #require(bench.jarItems.first { $0.kind == .note })
+        bench.editNote(note)
+        let edit = try #require(bench.noteDraft)
+        #expect(bench.saveNote(edit, text: "Second"))
+        #expect(bench.fillStatus == Workbench.noteSavedLine)
+        #expect(bench.jarItems.filter { $0.kind == .note }.map(\.title) == ["Second"])
+    }
+
+    @Test("A smart jar has nowhere to keep a note, so New Note says so")
+    func smartJarHasNowhere() throws {
+        let bench = try bench()
+        bench.activate(.today)
+        #expect(!bench.canAddNote)
+        bench.newNote()
+        #expect(bench.noteDraft == nil)
+        #expect(bench.fillStatus == Workbench.noteNeedsJarLine)
+    }
+
+    @Test("Delete asks first; Cancel keeps the note, Delete removes it for good")
+    func deleteAsks() throws {
+        let bench = try bench()
+        bench.newJar(name: "Ash", tint: nil, shelfLifeDays: 3)
+        bench.newNote()
+        #expect(bench.saveNote(try #require(bench.noteDraft), text: "Scratch"))
+        let note = try #require(bench.jarItems.first { $0.kind == .note })
+
+        bench.requestDeleteNote(note)
+        #expect(bench.noteToDelete?.id == note.id)
+        bench.showingDeleteNote = false               // Cancel
+        #expect(bench.noteToDelete == nil)
+        #expect(bench.jarItems.contains { $0.id == note.id })
+
+        bench.requestDeleteNote(note)
+        #expect(bench.deleteNote(note.id))
+        #expect(bench.noteToDelete == nil)
+        #expect(!bench.jarItems.contains { $0.id == note.id })
+        #expect(bench.fillStatus == Workbench.noteDeletedLine)
+        #expect(bench.searchPantry("scratch").isEmpty)
+    }
+
+    @Test("A note card says which page it's on; a page's card says how many notes it has")
+    func cardLines() {
+        #expect(KeptCard.notesLine(count: 0) == nil)
+        #expect(KeptCard.notesLine(count: 1) == "1 note")
+        #expect(KeptCard.notesLine(count: 3) == "3 notes")
+        #expect(KeptCard.pageLine("Juniper Bakery") == "On Juniper Bakery")
+        #expect(KeptCard.hint(Item(kind: .note, state: .jarred, title: "Plan")) == "Opens the note.")
+        #expect(Workbench.deleteNoteMessage(title: "Plan").contains("“Plan”"))
+    }
+
+    @Test("Preview reads a note's markdown as headings, lists, to-dos, quotes, code and rules")
+    func markdownBlocks() {
+        let text = """
+        # Plan
+        Call the bakery
+        about **rye**.
+
+        - flour
+        * salt
+        1. Mix
+        2) Bake
+        - [ ] Buy jars
+        - [x] Book oven
+        > Patience.
+        ---
+        ```
+        let rye = 1
+        ```
+        """
+        #expect(NoteMarkdown.blocks(text) == [
+            .heading(level: 1, text: "Plan"),
+            .paragraph("Call the bakery about **rye**."),
+            .bullet("flour"),
+            .bullet("salt"),
+            .numbered(marker: "1.", text: "Mix"),
+            .numbered(marker: "2)", text: "Bake"),
+            .task(done: false, text: "Buy jars"),
+            .task(done: true, text: "Book oven"),
+            .quote("Patience."),
+            .rule,
+            .code("let rye = 1"),
+        ])
+        #expect(NoteMarkdown.blocks("").isEmpty)
+        #expect(NoteMarkdown.blocks("#hashtag") == [.paragraph("#hashtag")])
+        #expect(NoteMarkdown.blocks("```\nnever closed") == [.code("never closed")])
+    }
+}

@@ -52,8 +52,8 @@ struct JarBoard: View {
 
     var body: some View {
         if tabs.isEmpty && kept.isEmpty {
-            // Nothing to show but the way in: the header keeps its two buttons (Edit Jar… and
-            // New Tab), and the cog says the jar is empty.
+            // Nothing to show but the ways in: the header keeps its buttons (Edit Jar…, New
+            // Note and New Tab), and the cog says the jar is empty.
             VStack(spacing: 0) {
                 header
                     .padding(.top, 34)
@@ -104,28 +104,50 @@ struct JarBoard: View {
                     }
                     if !kept.isEmpty {
                         section("Kept", count: kept.count) {
+                            let noteCounts = workbench.noteCounts
                             ForEach(kept) { item in
-                                KeptCard(item: item, paint: paint) { workbench.open(item) }
-                                    // A sealed card's right-click menu: the live page, and
-                                    // Unseal, which asks first (ADR 0041). From the keyboard,
-                                    // open the card and use Bench › Unseal….
+                                let page = attachedPage(of: item)
+                                KeptCard(item: item, paint: paint,
+                                         pageTitle: page.map(KeptCard.displayTitle),
+                                         noteCount: noteCounts[item.id] ?? 0) { workbench.open(item) }
+                                    // A sealed card's right-click menu: the live page, a note
+                                    // on it (ADR 0042), and Unseal, which asks first (ADR 0041).
+                                    // From the keyboard, open the card and use the Bench menu.
+                                    // A note's menu: open it, or delete it, which asks first;
+                                    // the editor has Delete Note… for the keyboard.
                                     .contextMenu {
                                         if item.state == .sealed {
                                             if item.url != nil {
                                                 Button("Open Live Page") { workbench.openLivePage(item) }
-                                                Divider()
                                             }
+                                            Button("Add Note…") { workbench.newNote(on: item) }
+                                            Divider()
                                             Button("Unseal…") { workbench.requestUnseal(item) }
+                                        } else if item.kind == .note {
+                                            Button("Edit Note…") { workbench.editNote(item) }
+                                            if let page {
+                                                Button("Open Page") { workbench.open(page) }
+                                            }
+                                            Divider()
+                                            Button("Delete Note…") { workbench.requestDeleteNote(item) }
                                         }
                                     }
                                     // A sealed card opens its saved copy; the live page is one
-                                    // action away, under the name ⌘K gives it, and so is Unseal.
+                                    // action away, under the name ⌘K gives it, and so are a
+                                    // note and Unseal. A note card opens the note; Delete is
+                                    // one action away.
                                     .accessibilityActions {
                                         if item.state == .sealed && item.url != nil {
                                             Button("Open Live Page") { workbench.openLivePage(item) }
                                         }
                                         if item.state == .sealed {
+                                            Button("Add Note") { workbench.newNote(on: item) }
                                             Button("Unseal") { workbench.requestUnseal(item) }
+                                        } else if item.kind == .note {
+                                            if let page {
+                                                Button("Open Page") { workbench.open(page) }
+                                            }
+                                            Button("Delete Note") { workbench.requestDeleteNote(item) }
                                         }
                                     }
                             }
@@ -159,6 +181,8 @@ struct JarBoard: View {
             Spacer(minLength: NRSpace.sp4)
             HStack(spacing: NRSpace.sp2) {
                 Button("Edit Jar…") { workbench.requestEditActiveJar() }.buttonStyle(.nrSecondary).nrFocusRing()
+                // A note kept in this jar, written here (ADR 0042).
+                Button("New Note") { workbench.newNote(inJar: jar.id) }.buttonStyle(.nrSecondary).nrFocusRing()
                 Button { workbench.newTab(in: jar.id) } label: {
                     Label("New Tab", systemImage: "plus")
                 }
@@ -190,6 +214,12 @@ struct JarBoard: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: NRSpace.sp3) { content() }
         }
         .padding(.top, 32)
+    }
+
+    /// The page a note on the board is on, when that page is kept in this jar too.
+    private func attachedPage(of item: Item) -> Item? {
+        guard item.kind == .note, let pageId = item.attachedTo else { return nil }
+        return kept.first { $0.id == pageId }
     }
 
     // MARK: VoiceOver
@@ -366,6 +396,10 @@ struct TabTile: View {
 struct KeptCard: View {
     let item: Item
     let paint: JarPaint
+    /// For a note on a page in the same jar: that page's title (ADR 0042).
+    var pageTitle: String? = nil
+    /// For a page: how many notes are on it (ADR 0042).
+    var noteCount: Int = 0
     let open: () -> Void
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -397,9 +431,29 @@ struct KeptCard: View {
         return parts.joined(separator: ", ")
     }
 
-    /// A sealed card opens the page as it was sealed, not the live one, so it says so.
+    /// A sealed card opens the page as it was sealed, not the live one, so it says so. A
+    /// note opens in its editor.
     static func hint(_ item: Item) -> String? {
-        item.state == .sealed && item.snapshotPath != nil ? "Opens the saved copy." : nil
+        if item.kind == .note && item.state != .sealed { return "Opens the note." }
+        return item.state == .sealed && item.snapshotPath != nil ? "Opens the saved copy." : nil
+    }
+
+    /// "2 notes" on a page's card, or nil when it has none (ADR 0042).
+    static func notesLine(count: Int) -> String? {
+        count > 0 ? "\(count) \(count == 1 ? "note" : "notes")" : nil
+    }
+
+    /// "On Juniper Bakery" on a note's card: the page the note is on.
+    static func pageLine(_ title: String) -> String { "On \(title)" }
+
+    /// The whole value VoiceOver hears: what the card is, then the page a note is on, or
+    /// how many notes a page has. "Note, added yesterday, On Juniper Bakery".
+    private var spokenCardValue: String {
+        var parts = [Self.spokenValue(kind: item.kind, isSealed: item.state == .sealed,
+                                      when: Self.age(item), domain: item.domain)]
+        if let pageTitle { parts.append(Self.pageLine(pageTitle)) }
+        if let notes = Self.notesLine(count: noteCount) { parts.append(notes) }
+        return parts.joined(separator: ", ")
     }
 
     /// "PAGE · NOV 12": the kind, and the day it was sealed or came in.
@@ -410,9 +464,7 @@ struct KeptCard: View {
 
     var body: some View {
         BoardCard(paint: paint, minHeight: 168, label: Self.displayTitle(item),
-                  value: Self.spokenValue(kind: item.kind, isSealed: item.state == .sealed,
-                                          when: Self.age(item), domain: item.domain),
-                  hint: Self.hint(item), open: open) {
+                  value: spokenCardValue, hint: Self.hint(item), open: open) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 7) {
                     Text(Self.provenance(item))
@@ -459,7 +511,10 @@ struct KeptCard: View {
             } else {
                 Image(systemName: "doc.text").font(.system(size: 11)).foregroundStyle(NRColor.fg2)
                     .accessibilityHidden(true)
-                Text(item.kind.rawValue.capitalized).lineLimit(1)
+                Text(pageTitle.map(Self.pageLine) ?? item.kind.rawValue.capitalized).lineLimit(1)
+            }
+            if let notes = Self.notesLine(count: noteCount) {
+                Text("· \(notes)").lineLimit(1).fixedSize()
             }
         }
         .font(NRType.font(NRType.fsSm))
@@ -490,4 +545,295 @@ struct JarSwatches: View {
             }
         }
     }
+}
+
+// MARK: - Jar notes (ADR 0042)
+
+/// A jar note's editor: markdown in Write, the note as it reads in Preview. A new note opens
+/// in Write with the keyboard in it; a note that's already there opens in Preview, to read.
+/// ⌘Return saves, Esc cancels. A note on a sealed page says which page, and that it stays
+/// outside the seal. A link in Preview opens the way any link outside a page does.
+struct NoteSheet: View {
+    enum Mode: String, CaseIterable, Identifiable {
+        case write = "Write", preview = "Preview"
+        var id: String { rawValue }
+    }
+
+    let draft: Workbench.NoteDraft
+    /// The title of the sealed page the note is on, if it's on one.
+    let pageTitle: String?
+    /// Writes the text. False keeps the sheet open, so nothing typed is lost.
+    let save: (String) -> Bool
+    /// Deletes the note; nil for a new one, which has nothing to delete yet.
+    let delete: (() -> Bool)?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @State private var mode: Mode
+    @State private var failed = false
+    @State private var askingDelete = false
+    @FocusState private var editorFocused: Bool
+
+    init(draft: Workbench.NoteDraft, pageTitle: String?, save: @escaping (String) -> Bool,
+         delete: (() -> Bool)?) {
+        self.draft = draft
+        self.pageTitle = pageTitle
+        self.save = save
+        self.delete = delete
+        _text = State(initialValue: draft.text)
+        _mode = State(initialValue: draft.noteId == nil || draft.text.isEmpty ? .write : .preview)
+    }
+
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var changed: Bool { text != draft.text }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NRSpace.sp4) {
+            HStack(alignment: .firstTextBaseline, spacing: NRSpace.sp3) {
+                VStack(alignment: .leading, spacing: NRSpace.sp1) {
+                    Text(draft.noteId == nil ? "New Note" : "Edit Note")
+                        .font(NRType.font(NRType.fsLg, weight: .semibold)).foregroundStyle(NRColor.fg)
+                        .accessibilityAddTraits(.isHeader)
+                    if let pageTitle {
+                        Text(NoteText.onPage(pageTitle))
+                            .font(NRType.font(NRType.fsSm)).foregroundStyle(NRColor.fg2).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: NRSpace.sp3)
+                Picker("Show", selection: $mode) {
+                    ForEach(Mode.allCases) { option in Text(option.rawValue).tag(option) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 180)
+            }
+            Group {
+                switch mode {
+                case .write:
+                    TextEditor(text: $text)
+                        .font(NRType.font(NRType.fsMd, design: NRType.fontMono))
+                        .foregroundStyle(NRColor.fg)
+                        .scrollContentBackground(.hidden)
+                        .padding(NRSpace.sp2)
+                        .focused($editorFocused)
+                        .accessibilityLabel("Note")
+                case .preview:
+                    ScrollView(.vertical) {
+                        NoteMarkdownView(text: text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(NRSpace.sp4)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(NRColor.canvas, in: RoundedRectangle(cornerRadius: NRRadius.r1))
+            .overlay(RoundedRectangle(cornerRadius: NRRadius.r1).strokeBorder(NRColor.hairlineSoft))
+            Text(failed ? Workbench.noteSaveFailedLine : NoteText.hint)
+                .font(NRType.font(NRType.fsXs))
+                .foregroundStyle(failed ? NRColor.danger : NRColor.fg3)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: NRSpace.sp2) {
+                if delete != nil {
+                    Button("Delete Note…") { askingDelete = true }.buttonStyle(.nrSecondary).nrFocusRing()
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(.nrSecondary).nrFocusRing().keyboardShortcut(.cancelAction)
+                // ⌘Return, not Return: Return is a new line in the note.
+                Button("Save") { submit() }.buttonStyle(.nrPrimary).nrFocusRing()
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(isEmpty || (draft.noteId != nil && !changed))
+            }
+        }
+        .padding(NRSpace.sp6)
+        .frame(width: 640, height: 560)
+        .background(NRColor.surface)
+        .onAppear { if mode == .write { editorFocused = true } }
+        .onChange(of: mode) { _, now in if now == .write { editorFocused = true } }
+        .confirmationDialog(Workbench.deleteNoteTitle, isPresented: $askingDelete, titleVisibility: .visible) {
+            Button(Workbench.deleteNoteButton, role: .destructive) {
+                if delete?() == true { dismiss() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(Workbench.deleteNoteMessage(title: Item.noteTitle(draft.text)))
+        }
+    }
+
+    private func submit() {
+        guard !isEmpty else { return }
+        if save(text) {
+            dismiss()
+        } else {
+            failed = true
+        }
+    }
+}
+
+/// A note's markdown as blocks, for Preview: headings, paragraphs, lists, to-dos, quotes,
+/// code and rules. Inline marks (bold, italics, code, links) are left to `AttributedString`.
+/// Hand-rolled because SwiftUI's `Text` draws only inline markdown.
+enum NoteMarkdown {
+    enum Block: Equatable {
+        case heading(level: Int, text: String)
+        case paragraph(String)
+        case bullet(String)
+        case numbered(marker: String, text: String)
+        case task(done: Bool, text: String)
+        case quote(String)
+        case code(String)
+        case rule
+    }
+
+    static func blocks(_ text: String) -> [Block] {
+        var blocks: [Block] = []
+        var paragraph: [String] = []
+        var code: [String]?
+
+        func flush() {
+            if !paragraph.isEmpty {
+                blocks.append(.paragraph(paragraph.joined(separator: " ")))
+                paragraph = []
+            }
+        }
+
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if var lines = code {
+                if line.hasPrefix("```") {
+                    blocks.append(.code(lines.joined(separator: "\n")))
+                    code = nil
+                } else {
+                    lines.append(raw)
+                    code = lines
+                }
+                continue
+            }
+            if line.hasPrefix("```") { flush(); code = []; continue }
+            if line.isEmpty { flush(); continue }
+            if let found = lineBlock(line) {
+                flush()
+                blocks.append(found)
+            } else {
+                paragraph.append(line)
+            }
+        }
+        flush()
+        if let code { blocks.append(.code(code.joined(separator: "\n"))) }   // a fence never closed
+        return blocks
+    }
+
+    /// The block one line starts, or nil for a line of a paragraph.
+    private static func lineBlock(_ line: String) -> Block? {
+        if line.count >= 3, let first = line.first, "-*_".contains(first), line.allSatisfy({ $0 == first }) {
+            return .rule
+        }
+        let hashes = line.prefix { $0 == "#" }.count
+        if (1...6).contains(hashes), line.dropFirst(hashes).first == " " {
+            return .heading(level: hashes, text: String(line.dropFirst(hashes + 1)).trimmingCharacters(in: .whitespaces))
+        }
+        for (prefix, done) in [("- [ ] ", false), ("* [ ] ", false), ("- [x] ", true), ("- [X] ", true),
+                               ("* [x] ", true), ("* [X] ", true)] where line.hasPrefix(prefix) {
+            return .task(done: done, text: String(line.dropFirst(prefix.count)))
+        }
+        for prefix in ["- ", "* ", "+ "] where line.hasPrefix(prefix) {
+            return .bullet(String(line.dropFirst(prefix.count)))
+        }
+        if line.hasPrefix(">") {
+            return .quote(String(line.dropFirst()).trimmingCharacters(in: .whitespaces))
+        }
+        let digits = line.prefix { $0.isASCII && $0.isNumber }
+        if !digits.isEmpty, digits.count <= 3 {
+            let rest = line.dropFirst(digits.count)
+            if let mark = rest.first, mark == "." || mark == ")", rest.dropFirst().first == " " {
+                return .numbered(marker: "\(digits)\(mark)", text: String(rest.dropFirst(2)))
+            }
+        }
+        return nil
+    }
+
+    /// A line's inline markdown, links and all; the plain words if it doesn't parse.
+    static func inline(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+}
+
+/// A note as it reads: the blocks of `NoteMarkdown`, in the app's type.
+struct NoteMarkdownView: View {
+    let text: String
+
+    var body: some View {
+        let blocks = NoteMarkdown.blocks(text)
+        VStack(alignment: .leading, spacing: NRSpace.sp2) {
+            if blocks.isEmpty {
+                Text(NoteText.emptyPreview).font(NRType.font(NRType.fsMd)).foregroundStyle(NRColor.fg3)
+            }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                row(block)
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    @ViewBuilder private func row(_ block: NoteMarkdown.Block) -> some View {
+        switch block {
+        case .heading(let level, let text):
+            Text(NoteMarkdown.inline(text))
+                .font(NRType.font(level == 1 ? NRType.fsXl : level == 2 ? NRType.fsLg : NRType.fsMd, weight: .semibold))
+                .foregroundStyle(NRColor.fg)
+                .padding(.top, level == 1 ? NRSpace.sp1 : 0)
+                .accessibilityAddTraits(.isHeader)
+        case .paragraph(let text):
+            Text(NoteMarkdown.inline(text)).font(NRType.font(NRType.fsMd)).foregroundStyle(NRColor.fg)
+        case .bullet(let text):
+            marked("•", text)
+        case .numbered(let marker, let text):
+            marked(marker, text)
+        case .task(let done, let text):
+            HStack(alignment: .firstTextBaseline, spacing: NRSpace.sp2) {
+                Image(systemName: done ? "checkmark.square" : "square")
+                    .font(NRType.font(NRType.fsMd)).foregroundStyle(NRColor.fg2)
+                    .accessibilityHidden(true)
+                Text(NoteMarkdown.inline(text)).font(NRType.font(NRType.fsMd))
+                    .strikethrough(done)
+                    .foregroundStyle(done ? NRColor.fg2 : NRColor.fg)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(done ? "Done" : "Not done")
+        case .quote(let text):
+            Text(NoteMarkdown.inline(text)).font(NRType.font(NRType.fsMd)).foregroundStyle(NRColor.fg2)
+                .padding(.leading, NRSpace.sp3)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(NRColor.hairline).frame(width: 2)
+                }
+        case .code(let text):
+            Text(text).font(NRType.font(NRType.fsSm, design: NRType.fontMono)).foregroundStyle(NRColor.fg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(NRSpace.sp2)
+                .background(NRColor.rail, in: RoundedRectangle(cornerRadius: NRRadius.r1))
+        case .rule:
+            Rectangle().fill(NRColor.hairlineSoft).frame(height: NRSpace.hairline)
+                .padding(.vertical, NRSpace.sp1)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func marked(_ marker: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: NRSpace.sp2) {
+            Text(marker).font(NRType.font(NRType.fsMd)).monospacedDigit().foregroundStyle(NRColor.fg2)
+                .accessibilityHidden(true)
+            Text(NoteMarkdown.inline(text)).font(NRType.font(NRType.fsMd)).foregroundStyle(NRColor.fg)
+        }
+    }
+}
+
+/// The note editor's words, kept out of the views so tests can read them.
+enum NoteText {
+    /// Under the editor: how to write one, and where it stands.
+    static let hint = "Markdown works: # heading, **bold**, - list, - [ ] to-do, `code`. Notes stay outside any seal: they never change what a page proves."
+    /// Preview of a note with no words yet.
+    static let emptyPreview = "Nothing written yet."
+
+    /// Under the title, for a note on a sealed page.
+    static func onPage(_ title: String) -> String { "On “\(title)”" }
 }
