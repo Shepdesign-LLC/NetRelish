@@ -443,7 +443,8 @@ private func freshStore() throws -> PantryStore { try PantryStore(inMemory: ()) 
         #expect(changed.excerpt == "Signed on Friday")
         #expect(changed.body == "## Final\nSigned on Friday")
         #expect(changed.updatedAt == later)
-        #expect(changed.createdAt == note.createdAt)
+        // The database keeps dates to the millisecond, so the note read back is that close.
+        #expect(abs(changed.createdAt.timeIntervalSince(note.createdAt)) < 0.001)
         #expect(changed.attachedTo == page.id)
         #expect(changed.jarId == "read-later")
     }
