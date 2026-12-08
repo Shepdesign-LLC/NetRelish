@@ -151,6 +151,9 @@ struct NetRelishApp: App {
                 .disabled(workbench.activeJar == nil)
                 Button("Edit Jar…") { workbench.requestEditActiveJar() }.keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(workbench.activeJar == nil)
+                // Canning (ADR 0043): the jar you're in, for good. The Shelf's menu needs a pointer.
+                Button("Can This Jar…") { workbench.requestCanActiveJar() }
+                    .disabled(workbench.activeJar.map { !workbench.canBeCanned($0) } ?? true)
                 // Sliding a jar along the Shelf needs a pointer, and its Move Up and Move Down
                 // live in a right-click menu the keyboard can't open: these move the jar you're in.
                 Divider()
@@ -174,7 +177,7 @@ struct NetRelishApp: App {
                 // A sealed card's menu needs a pointer: this unseals the saved copy in front, so
                 // the keyboard gets there by opening the card first (ADR 0041, ADR 0036).
                 Button("Unseal…") { workbench.requestUnsealSavedCopy() }
-                    .disabled(workbench.savedCopy?.state != .sealed)
+                    .disabled(workbench.savedCopy?.state != .sealed || workbench.isCanned(workbench.savedCopy?.jarId))
                 // A note on the sealed page in front, else in the jar you're in (ADR 0042): the
                 // keyboard's way to a card's Add Note… and to the board's New Note.
                 Button(workbench.savedCopy?.state == .sealed ? "Add Note to This Page…" : "New Note…") { workbench.newNote() }
@@ -494,6 +497,17 @@ struct ContentView: View {
                       save: { text in workbench.saveNote(draft, text: text) },
                       delete: draft.noteId.map { id in { workbench.deleteNote(id) } })
         }
+        // Can This Jar (ADR 0043) asks first: it signs, locks the jar for good, and can't be undone.
+        .confirmationDialog(workbench.canRequest.map { Workbench.canTitle(jarName: $0.name) } ?? Workbench.canButton,
+                            isPresented: $workbench.showingCan,
+                            titleVisibility: .visible, presenting: workbench.canRequest) { jar in
+            Button(Workbench.canButton) { Task { await workbench.canJar(jar) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { jar in
+            Text(Workbench.canMessage(jarName: jar.name, pages: workbench.sealedCount(in: jar), tabs: workbench.tabCount(in: jar)))
+        }
+        // Every canned jar is checked once a launch, off the main thread (ADR 0043).
+        .task { await workbench.checkCans() }
         .confirmationDialog(Workbench.deleteNoteTitle, isPresented: $workbench.showingDeleteNote,
                             titleVisibility: .visible, presenting: workbench.noteToDelete) { note in
             Button(Workbench.deleteNoteButton, role: .destructive) { workbench.deleteNote(note.id) }

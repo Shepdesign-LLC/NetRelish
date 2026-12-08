@@ -435,3 +435,132 @@ private struct FixedSummarizer: Summarizer {
         #expect(PanelText.moreSeals(3) == "3 earlier seals")
     }
 }
+
+/// Can This Jar on the Bench (ADR 0043), with a throwaway key and pins kept in memory, so
+/// nothing here asks for Touch ID or touches the Keychain.
+@Suite("Canning on the Bench") @MainActor struct CanningBenchTests {
+
+    /// A Bench with Meridian holding one sealed page, and a tab open in it.
+    private func cannableBench() async throws -> (Workbench, Jar) {
+        let defaults = try #require(UserDefaults(suiteName: "netrelish.tests.\(UUID().uuidString)"))
+        let bench = Workbench(store: try PantryStore(), defaults: defaults,
+                              canSigner: EphemeralCanSigner(), canPins: MemoryCanPins())
+        bench.newJar(name: "Meridian", tint: nil, shelfLifeDays: 3)
+        let jar = try #require(bench.activeJar)
+        _ = bench.newTab(url: "https://example.com/invoice")
+        bench.tabDidNavigate(bench.activeTab!.id, url: URL(string: "https://example.com/invoice"), title: "Invoice terms")
+        bench.sealProvider = { _ in
+            (Data("WEBARCHIVE".utf8),
+             Extraction.Result(title: "Invoice terms", excerpt: "Net thirty.", body: "Net thirty with a pumpernickel clause."))
+        }
+        #expect(await bench.sealActiveTab())
+        _ = bench.newTab(url: "https://example.com/still-open")
+        return (bench, jar)
+    }
+
+    @Test("Can This Jar asks first, then signs, pins and locks the jar; its open tabs sink into Brine")
+    func cansTheJar() async throws {
+        let (bench, jar) = try await cannableBench()
+        #expect(bench.canBeCanned(jar))
+        bench.requestCan(jar)
+        #expect(bench.canRequest?.id == jar.id)
+        bench.showingCan = false                     // Cancel
+        #expect(bench.canRequest == nil)
+        #expect(!bench.isCanned(jar.id))
+
+        #expect(await bench.canJar(jar))
+        #expect(bench.isCanned(jar.id))
+        #expect(!bench.canBeCanned(jar))
+        #expect(bench.fillStatus == Workbench.cannedLine(jarName: "Meridian"))
+        #expect(bench.allTabs.allSatisfy { $0.jarId != jar.id }, "a canned jar keeps no tabs")
+        #expect(bench.brine.contains { $0.url == "https://example.com/still-open" })
+        let check = try #require(bench.canChecks[jar.id])
+        #expect(check.isIntact)
+        #expect(check.record?.pages.map(\.title) == ["Invoice terms"])
+        #expect(check.canned?.signer == .test)
+    }
+
+    @Test("A canned jar turns away new tabs, moves, seals and Unseal, and says why")
+    func turnsThingsAway() async throws {
+        let (bench, jar) = try await cannableBench()
+        let page = try #require(bench.sealedItems.first)
+        #expect(await bench.canJar(jar))
+        let refusal = Workbench.cannedRefusalLine(jarName: "Meridian")
+
+        let tab = try #require(bench.newTab(url: "https://example.com/new", in: jar.id))
+        #expect(tab.jarId != jar.id, "the page opens in a jar that isn't canned")
+        #expect(bench.fillStatus == Workbench.openedElsewhereLine(cannedJar: "Meridian", jarName: bench.jarName(for: tab.jarId)))
+
+        bench.moveTab(tab, toJar: jar.id)
+        #expect(bench.fillStatus == refusal)
+        #expect(bench.allTabs.first { $0.id == tab.id }?.jarId == tab.jarId)
+
+        #expect(!bench.drop([DragPayload.tab(tab.id).string], onJar: jar))
+        #expect(!(await bench.sealActiveTab(into: jar.id)))
+        #expect(bench.fillStatus == refusal)
+
+        bench.requestUnseal(page)
+        #expect(bench.unsealRequest == nil)
+        #expect(bench.fillStatus == refusal)
+        bench.unseal(page)
+        #expect(bench.sealedItems.contains { $0.id == page.id }, "the store refuses too")
+
+        bench.newNote(on: page)                      // a note stays outside the record
+        #expect(bench.noteDraft?.attachedTo == page.id)
+    }
+
+    @Test("Can This Jar needs something sealed, and a jar is canned once")
+    func needsASeal() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "netrelish.tests.\(UUID().uuidString)"))
+        let bench = Workbench(store: try PantryStore(), defaults: defaults,
+                              canSigner: EphemeralCanSigner(), canPins: MemoryCanPins())
+        bench.newJar(name: "Ash", tint: nil, shelfLifeDays: 3)
+        let empty = try #require(bench.activeJar)
+        #expect(!bench.canBeCanned(empty))
+        bench.requestCan(empty)
+        #expect(bench.canRequest == nil)
+        #expect(bench.fillStatus == Workbench.nothingToCanLine)
+        #expect(!(await bench.canJar(empty)))
+
+        let (canning, jar) = try await cannableBench()
+        #expect(await canning.canJar(jar))
+        canning.requestCan(jar)
+        #expect(canning.canRequest == nil)
+        #expect(canning.fillStatus == Workbench.alreadyCannedLine(jarName: "Meridian"))
+        #expect(!(await canning.canJar(jar)))
+    }
+
+    @Test("A saved copy changed after canning shows on the next check, by name")
+    func brokenSeal() async throws {
+        let (bench, jar) = try await cannableBench()
+        let page = try #require(bench.sealedItems.first)
+        #expect(await bench.canJar(jar))
+        let copy = bench.store.snapshots.url(for: try #require(page.snapshotPath))
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: copy.path)
+        try Data("EDITED".utf8).write(to: copy)
+
+        await bench.checkCans()
+        let check = try #require(bench.canChecks[jar.id])
+        #expect(check.problems == [.pageChanged("Invoice terms")])
+        let line = try #require(CanText.boardLine(canned: true, check: check))
+        #expect(line.broken)
+        #expect(line.text == "This jar’s seal is broken. “Invoice terms” has changed since it was canned.")
+    }
+
+    @Test("Canning's words: the question, the board's line and who signed")
+    func words() {
+        let message = Workbench.canMessage(jarName: "Meridian", pages: 3, tabs: 1)
+        #expect(Workbench.canTitle(jarName: "Meridian") == "Can “Meridian”?")
+        #expect(message.contains("3 pages sealed in “Meridian”"))
+        #expect(message.contains("Its open tab sinks into Brine."))
+        #expect(message.contains("Touch ID"))
+        #expect(message.hasSuffix("Canning can’t be undone."))
+        #expect(!Workbench.canMessage(jarName: "Ash", pages: 1, tabs: 0).contains("Brine"))
+        #expect(Workbench.canFailedLine(PantryStore.CanningError.copyChanged("Invoice")).contains("“Invoice”"))
+
+        #expect(CanText.boardLine(canned: false, check: nil) == nil)
+        #expect(CanText.boardLine(canned: true, check: nil)?.text == "Canned · \(CanText.checking)")
+        #expect(CanText.signer(.secureEnclave) == "This Mac’s Secure Enclave")
+        #expect(CanText.problem(.recordMissing) == "Its signed record is gone.")
+    }
+}

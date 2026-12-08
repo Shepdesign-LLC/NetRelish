@@ -349,8 +349,11 @@ final class Workbench {
 
     init(store: PantryStore = .shared, vault: VaultStore = .live, inbox: ShareInbox? = nil,
          summarizer: (any Summarizer)? = nil, timestamps: (any TimestampAuthority)? = nil,
-         pro: ProStore = ProStore(unlocked: true), defaults: UserDefaults = .standard) {
+         pro: ProStore = ProStore(unlocked: true), defaults: UserDefaults = .standard,
+         canSigner: any CanSigner = MacCanSigner.live, canPins: any CanPins = KeychainCanPins.live) {
         self.store = store
+        self.canSigner = canSigner
+        self.canPins = canPins
         self.defaults = defaults
         self.vault = vault
         self.inbox = inbox
@@ -631,6 +634,7 @@ final class Workbench {
             self.itemCount = count
             self.brine = brine
             self.activeJarId = root.activeJarId ?? jars.first?.id
+            refreshCanned()
             seeBrineIfShowing()
             loadTabs()
             refreshKept()
@@ -688,6 +692,7 @@ final class Workbench {
                 }
                 self.itemCount = count
                 self.brine = brine
+                refreshCanned()
                 seeBrineIfShowing()
                 self.todayItems = today
                 self.sealedItems = sealed
@@ -800,11 +805,25 @@ final class Workbench {
         comparison = nil
         reader = nil
         showingBoard = false
-        let target = jarId ?? (showingSmartJar ? jars.first?.id : activeJarId)
-        guard let target, jars.contains(where: { $0.id == target }) else { return nil }
+        var target = jarId ?? (showingSmartJar ? jars.first?.id : activeJarId)
+        // A canned jar takes no tabs (ADR 0043): the page opens in the first jar that isn't
+        // canned, and says so. Its scroll and history stay behind: they were made with the
+        // canned jar's sign-ins, and those never cross jars (non-negotiable 6).
+        var cannedName: String?
+        var state = interactionState
+        if let wanted = target, isCanned(wanted) {
+            cannedName = jarName(for: wanted)
+            target = jars.first { !isCanned($0.id) }?.id
+            state = nil
+        }
+        guard let target, jars.contains(where: { $0.id == target }) else {
+            if let cannedName { report(Self.cannedRefusalLine(jarName: cannedName)) }
+            return nil
+        }
         if activeJarId != target { activate(jarId: target, brineWasShowing: brineWasShowing) }
+        if let cannedName { report(Self.openedElsewhereLine(cannedJar: cannedName, jarName: jarName(for: target))) }
         // After the last tab, wherever that is: closing or moving a tab leaves gaps in the order.
-        var tab = Tab(interactionState: interactionState, isPinned: false,
+        var tab = Tab(interactionState: state, isPinned: false,
                       sortOrder: (tabs.map(\.sortOrder).max() ?? -1) + 1,
                       title: nil, touchedAt: Date(), url: url, jarId: target)
         do {
@@ -946,6 +965,10 @@ final class Workbench {
     /// and sign-ins (non-negotiable 6), so the page can't come along as it is: the tab keeps
     /// its address, lets go of its web view, and loads again in the new jar.
     func moveTab(_ tab: Tab, toJar jarId: String) {
+        if isCanned(jarId) {
+            report(Self.cannedRefusalLine(jarName: jarName(for: jarId)))
+            return
+        }
         guard tab.jarId != jarId, jars.contains(where: { $0.id == jarId }),
               var moved = try? store.read({ db in try Tab.fetchOne(db, key: tab.id) }) else { return }
         moved.jarId = jarId
@@ -990,6 +1013,11 @@ final class Workbench {
     /// Brine row is restored into it. False if it wasn't one of ours.
     @discardableResult
     func drop(_ payloads: [String], onJar jar: Jar) -> Bool {
+        // A canned jar takes nothing new (ADR 0043).
+        guard !isCanned(jar.id) else {
+            report(Self.cannedRefusalLine(jarName: jar.name))
+            return false
+        }
         var landed = false
         for payload in payloads.compactMap(DragPayload.init) {
             switch payload {
@@ -1160,6 +1188,10 @@ final class Workbench {
     func sealActiveTab(into chosenJarId: String? = nil) async -> Bool {
         guard let tab = pageInFront, let jarId = chosenJarId ?? tab.jarId, let provider = sealProvider else {
             report("Nothing to seal — open a page first")
+            return false
+        }
+        guard !isCanned(jarId) else {
+            report(Self.cannedRefusalLine(jarName: jarName(for: jarId)))
             return false
         }
         sealSerial += 1
@@ -1429,6 +1461,10 @@ final class Workbench {
             return
         }
         guard resealingURL == nil else { return }
+        if let home = item.jarId, isCanned(home) {
+            report(Self.cannedRefusalLine(jarName: jarName(for: home)))
+            return
+        }
         resealingURL = link
         defer { resealingURL = nil }
         let before = seals(of: item).first ?? item
@@ -1679,6 +1715,10 @@ final class Workbench {
     /// Asks before unsealing a sealed page. Anything else isn't sealed, so there's nothing to ask.
     func requestUnseal(_ item: Item) {
         guard item.state == .sealed else { return }
+        if let home = item.jarId, isCanned(home) {
+            report(Self.cannedRefusalLine(jarName: jarName(for: home)))
+            return
+        }
         unsealRequest = item
     }
 
@@ -1876,6 +1916,200 @@ final class Workbench {
     static let deleteNoteButton = "Delete"
     static func deleteNoteMessage(title: String) -> String {
         "“\(title)” is deleted for good. Notes never go to Brine."
+    }
+
+    // MARK: Canning (ADR 0043)
+
+    /// Signs canned jars' records: this Mac's key. Tests hand in their own.
+    let canSigner: any CanSigner
+    /// Where each canned jar's fingerprint and key are pinned, apart from its record: the
+    /// Keychain. Tests hand in their own.
+    let canPins: any CanPins
+
+    /// The jars that are canned, by id: read from the records kept on disk, so the views and
+    /// the locks below never touch the disk to ask.
+    private(set) var cannedJarIds: Set<String> = []
+
+    /// What the last check found, by jar id. A jar never canned is absent; one whose record
+    /// is gone but whose pin isn't is here, broken.
+    private(set) var canChecks: [String: CanCheck] = [:]
+
+    /// The jar being canned right now: its record is being signed.
+    private(set) var canningJarId: String?
+
+    /// The jar the Can question is about, or nil. The Shelf's menu, the Panel, Jars › Can
+    /// This Jar… and VoiceOver set it; the window asks, because canning can't be undone.
+    var canRequest: Jar?
+
+    /// Whether the Can question is up: the dialog's binding. Dismissing it forgets the jar.
+    var showingCan: Bool {
+        get { canRequest != nil }
+        set { if !newValue { canRequest = nil } }
+    }
+
+    /// Whether a jar is canned: locked for good.
+    func isCanned(_ jarId: String?) -> Bool {
+        guard let jarId else { return false }
+        return cannedJarIds.contains(jarId)
+    }
+
+    private func refreshCanned() {
+        let canned = Set(jars.map(\.id).filter { store.isCanned($0) })
+        if canned != cannedJarIds { cannedJarIds = canned }
+    }
+
+    /// How many pages a canning of this jar would vouch for: those sealed in it, with a copy.
+    func sealedCount(in jar: Jar) -> Int {
+        sealedItems.filter { $0.jarId == jar.id && $0.snapshotPath != nil }.count
+    }
+
+    /// Whether Can This Jar… has something to do: the jar isn't canned, nothing else is being
+    /// canned, and something is sealed in it.
+    func canBeCanned(_ jar: Jar) -> Bool {
+        !isCanned(jar.id) && canningJarId == nil && sealedCount(in: jar) > 0
+    }
+
+    /// Asks before canning. A jar already canned, or with nothing sealed, says why instead.
+    func requestCan(_ jar: Jar) {
+        guard !isCanned(jar.id) else { report(Self.alreadyCannedLine(jarName: jar.name)); return }
+        guard sealedCount(in: jar) > 0 else { report(Self.nothingToCanLine); return }
+        canRequest = jar
+    }
+
+    /// Jars › Can This Jar…: the jar you're in.
+    func requestCanActiveJar() {
+        if let activeJar { requestCan(activeJar) }
+    }
+
+    /// Can This Jar. The record of every page sealed in it is built, signed with this Mac's
+    /// key (which asks for Touch ID or the Mac's password), pinned and kept; its open tabs
+    /// sink into Brine; and the jar locks for good. True once it's canned.
+    @discardableResult
+    func canJar(_ jar: Jar) async -> Bool {
+        canRequest = nil
+        let jarId = jar.id
+        guard !isCanned(jarId), canningJarId == nil else { return false }
+        canningJarId = jarId
+        defer { canningJarId = nil }
+
+        let record: Data
+        do {
+            record = try store.read { db in try store.canRecord(db, jarId: jarId).canonicalData() }
+        } catch {
+            report(Self.canFailedLine(error))
+            return false
+        }
+        // Off the main thread: the signer may wait on Touch ID or the Mac's password.
+        let signer = canSigner
+        let signature: CanSignature
+        do {
+            signature = try await Task.detached(priority: .userInitiated) { try await signer.sign(record) }.value
+        } catch {
+            log.error("can sign: \(errorKind(error), privacy: .public) \(String(describing: error), privacy: .private)")
+            report(Self.notSignedLine)
+            return false
+        }
+        // Only now, signed: a Cancel at Touch ID leaves the jar and its tabs as they were.
+        sinkTabs(inJar: jarId)
+        do {
+            let pins = canPins
+            _ = try store.write { db in try store.can(db, record: record, signature: signature, pins: pins) }
+        } catch {
+            log.error("can: \(errorKind(error), privacy: .public) \(String(describing: error), privacy: .private)")
+            report(Self.canFailedLine(error))
+            return false
+        }
+        refreshCanned()
+        checkCan(jarId)
+        refreshSmartJars()
+        refreshKept()
+        report(Self.cannedLine(jarName: jar.name))
+        return true
+    }
+
+    /// Sinks every open tab in a jar into Brine, as the sweep does, pinned tabs too.
+    private func sinkTabs(inJar jarId: String) {
+        var sunk: [String] = []
+        do {
+            let open = try store.read { db in try Tab.filter(Tab.Columns.jarId == jarId).fetchAll(db) }
+            for var tab in open {
+                if let provider = interactionStateProvider { tab.interactionState = provider(tab) ?? tab.interactionState }
+                _ = try store.write { db in try tab.sink(db) }
+                sunk.append(tab.id)
+            }
+        } catch {
+            log.error("can sink: \(errorKind(error), privacy: .public) \(String(describing: error), privacy: .private)")
+        }
+        guard !sunk.isEmpty else { return }
+        onTabsGone?(sunk)
+        if let reader, sunk.contains(reader.tabId) { self.reader = nil }
+        loadTabs()
+        brine = (try? store.read { db in try store.root(db).brine(db) }) ?? brine
+    }
+
+    /// Checks one jar now, on this thread: the jar just canned, and tests.
+    func checkCan(_ jarId: String) {
+        let pin = canPins.pin(for: jarId)
+        canChecks[jarId] = try? store.read { db in try store.checkCan(db, jarId: jarId, pin: pin) }
+    }
+
+    /// Checks every jar, off the main thread: at launch, and when a canned jar's board or
+    /// Panel shows. Every saved copy in a canned jar is read and fingerprinted again.
+    func checkCans() async {
+        let store = self.store
+        let pins = canPins
+        let ids = jars.map(\.id)
+        let checks = await Task.detached(priority: .utility) { () -> [String: CanCheck] in
+            var found: [String: CanCheck] = [:]
+            for id in ids {
+                let pin = pins.pin(for: id)
+                if let check = try? store.read({ db in try store.checkCan(db, jarId: id, pin: pin) }) {
+                    found[id] = check
+                }
+            }
+            return found
+        }.value
+        if checks != canChecks { canChecks = checks }
+    }
+
+    /// The lines after Can This Jar, shown and said.
+    static func cannedLine(jarName: String) -> String { "Canned \(jarName)" }
+    static let notSignedLine = "Not canned: the record wasn’t signed"
+    static let nothingToCanLine = "Seal a page in this jar first: canning vouches for what’s sealed"
+    static func alreadyCannedLine(jarName: String) -> String { "\(jarName) is already canned" }
+
+    /// Anything turned away by a canned jar.
+    static func cannedRefusalLine(jarName: String) -> String {
+        "\(jarName) is canned: nothing new goes in, and nothing comes out"
+    }
+
+    /// A page meant for a canned jar, opened in another.
+    static func openedElsewhereLine(cannedJar: String, jarName: String) -> String {
+        "\(cannedJar) is canned, so this opened in \(jarName)"
+    }
+
+    /// Why canning stopped.
+    static func canFailedLine(_ error: Error) -> String {
+        switch error as? PantryStore.CanningError {
+        case .copyChanged(let title): "Not canned: “\(title)” no longer matches its fingerprint"
+        case .copyMissing(let title): "Not canned: the saved copy of “\(title)” is gone"
+        case .nothingSealed: nothingToCanLine
+        case .alreadyCanned: "This jar is already canned"
+        case .changedWhileSigning: "Not canned: the jar changed while its record was being signed"
+        default: "Couldn’t can this jar"
+        }
+    }
+
+    /// The Can question's words: what canning does, and that it's for good.
+    static func canTitle(jarName: String) -> String { "Can “\(jarName)”?" }
+    static let canButton = "Can This Jar"
+    static func canMessage(jarName: String, pages: Int, tabs: Int) -> String {
+        var text = "NetRelish signs a record of the \(pages == 1 ? "page" : "\(pages) pages") sealed in “\(jarName)”, "
+            + "dated now, and locks the jar for good. Nothing new goes in, nothing comes out, and its pages "
+            + "can’t be unsealed or sealed again, so the jar stands as evidence of what it held and when. "
+            + "If anything in it changes later, the jar says so."
+        if tabs > 0 { text += " Its \(tabs == 1 ? "open tab sinks" : "\(tabs) open tabs sink") into Brine." }
+        return text + " Your Mac asks for Touch ID or its password to sign. Canning can’t be undone."
     }
 
     /// The archive bytes for a sealed item, or nil if the file is gone.

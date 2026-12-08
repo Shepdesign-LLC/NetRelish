@@ -50,6 +50,9 @@ struct JarBoard: View {
         Self.metaParts(tabs: tabs.count, kept: kept.count, shelfLifeDays: jar.shelfLifeDays).joined(separator: " · ")
     }
 
+    /// Canned (ADR 0043): locked for good, so it takes no tabs and gives up no page.
+    private var canned: Bool { workbench.isCanned(jar.id) }
+
     var body: some View {
         if tabs.isEmpty && kept.isEmpty {
             // Nothing to show but the ways in: the header keeps its buttons (Edit Jar…, New
@@ -115,14 +118,17 @@ struct JarBoard: View {
                                     // From the keyboard, open the card and use the Bench menu.
                                     // A note's menu: open it, or delete it, which asks first;
                                     // the editor has Delete Note… for the keyboard.
+                                    // A canned jar's pages can't be unsealed (ADR 0043).
                                     .contextMenu {
                                         if item.state == .sealed {
                                             if item.url != nil {
                                                 Button("Open Live Page") { workbench.openLivePage(item) }
                                             }
                                             Button("Add Note…") { workbench.newNote(on: item) }
-                                            Divider()
-                                            Button("Unseal…") { workbench.requestUnseal(item) }
+                                            if !canned {
+                                                Divider()
+                                                Button("Unseal…") { workbench.requestUnseal(item) }
+                                            }
                                         } else if item.kind == .note {
                                             Button("Edit Note…") { workbench.editNote(item) }
                                             if let page {
@@ -142,7 +148,9 @@ struct JarBoard: View {
                                         }
                                         if item.state == .sealed {
                                             Button("Add Note") { workbench.newNote(on: item) }
-                                            Button("Unseal") { workbench.requestUnseal(item) }
+                                            if !canned {
+                                                Button("Unseal") { workbench.requestUnseal(item) }
+                                            }
                                         } else if item.kind == .note {
                                             if let page {
                                                 Button("Open Page") { workbench.open(page) }
@@ -176,6 +184,13 @@ struct JarBoard: View {
                     .foregroundStyle(NRColor.fg3).lineLimit(1)
                     // Commas to the ear, so the dots between the parts aren't read out.
                     .accessibilityLabel(Self.spokenMeta(tabs: tabs.count, kept: kept.count, shelfLifeDays: jar.shelfLifeDays))
+                if let line = CanText.boardLine(canned: canned, check: workbench.canChecks[jar.id]) {
+                    Text(line.text)
+                        .font(NRType.font(NRType.fsSm, weight: .medium))
+                        .foregroundStyle(line.broken ? NRColor.danger : NRColor.fg2)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.top, 2)
             Spacer(minLength: NRSpace.sp4)
@@ -187,12 +202,17 @@ struct JarBoard: View {
                     Label("New Tab", systemImage: "plus")
                 }
                 .buttonStyle(JarButtonStyle(paint: paint))
+                .disabled(canned)
                 // The ring is ours, in --nr-focus and the button's shape, not the system's.
                 .focusEffectDisabled()
                 .focused($newTabFocused)
                 .overlay { if newTabFocused { NRFocusRing(cornerRadius: 8) } }
             }
             .padding(.top, 6)
+        }
+        // A canned jar is checked again each time its board shows (ADR 0043).
+        .task(id: "\(jar.id)|\(canned)") {
+            if canned || workbench.canChecks[jar.id] != nil { await workbench.checkCans() }
         }
     }
 
@@ -836,4 +856,56 @@ enum NoteText {
 
     /// Under the title, for a note on a sealed page.
     static func onPage(_ title: String) -> String { "On “\(title)”" }
+}
+
+// MARK: - Canning (ADR 0043)
+
+/// Canning's words, kept out of the views so tests can read them.
+enum CanText {
+    /// "Canned Dec 8, 2026".
+    static func cannedOn(_ date: Date) -> String {
+        "Canned \(date.formatted(.dateTime.month(.abbreviated).day().year()))"
+    }
+
+    static let intact = "Unchanged since it was canned"
+    static let broken = "This jar’s seal is broken"
+    static let checking = "Checking it against its record…"
+
+    /// What canning is, and isn't, in a line: the honest claim (ADR 0025).
+    static let explainer = "Tamper-evident, not tamper-proof: anything changed in a canned jar shows here. Canning hides nothing; it doesn’t encrypt."
+
+    /// One thing that no longer matches.
+    static func problem(_ problem: CanProblem) -> String {
+        switch problem {
+        case .recordMissing: "Its signed record is gone."
+        case .recordUnreadable: "Its signed record can’t be read."
+        case .signatureInvalid: "Its record no longer matches its signature."
+        case .pinMismatch: "Its record isn’t the one pinned in the Keychain when it was canned."
+        case .pageChanged(let title): "“\(title)” has changed since it was canned."
+        case .pageMissing(let title): "“\(title)” is gone."
+        case .pageAdded(let title): "“\(title)” was added after canning."
+        }
+    }
+
+    /// Who signed the record.
+    static func signer(_ kind: CanSignerKind) -> String {
+        switch kind {
+        case .secureEnclave: "This Mac’s Secure Enclave"
+        case .keychain: "A key in this Mac’s Keychain"
+        case .test: "A test key"
+        }
+    }
+
+    /// The line under a canned jar's name on its board: when it was canned and that nothing
+    /// changed, or that its seal is broken and the first thing found. Nil for a jar never canned.
+    static func boardLine(canned: Bool, check: CanCheck?) -> (text: String, broken: Bool)? {
+        if let check, !check.isIntact {
+            let first = check.problems.first.map { " " + problem($0) } ?? ""
+            let more = check.problems.count > 1 ? " And \(check.problems.count - 1) more in the Panel." : ""
+            return ("\(broken).\(first)\(more)", true)
+        }
+        guard canned else { return nil }
+        guard let record = check?.record else { return ("Canned · \(checking)", false) }
+        return ("\(cannedOn(record.cannedAt)) · \(intact)", false)
+    }
 }

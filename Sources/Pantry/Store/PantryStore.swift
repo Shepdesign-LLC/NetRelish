@@ -23,10 +23,14 @@ public final class PantryStore: Sendable {
     /// Sealed pages, beside the database.
     public let snapshots: SnapshotStore
 
+    /// Canned jars' signed records, beside the sealed pages (ADR 0043).
+    public let cans: CanShelf
+
     /// A Pantry on disk at `path`.
     public init(path: String) throws {
-        snapshots = SnapshotStore(directory: URL(fileURLWithPath: path).deletingLastPathComponent()
-            .appendingPathComponent("Snapshots", isDirectory: true))
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+        snapshots = SnapshotStore(directory: folder.appendingPathComponent("Snapshots", isDirectory: true))
+        cans = CanShelf(directory: folder.appendingPathComponent("Cans", isDirectory: true))
         var config = Configuration()
         config.foreignKeysEnabled = true
         dbQueue = try DatabaseQueue(path: path, configuration: config)
@@ -35,8 +39,10 @@ public final class PantryStore: Sendable {
 
     /// A throwaway in-memory Pantry, for tests.
     public init(inMemory: Void = ()) throws {
-        snapshots = SnapshotStore(directory: URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("NetRelishTestSnapshots/\(UUID().uuidString)", isDirectory: true))
+        let scratch = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("NetRelishTest-\(UUID().uuidString)", isDirectory: true)
+        snapshots = SnapshotStore(directory: scratch.appendingPathComponent("Snapshots", isDirectory: true))
+        cans = CanShelf(directory: scratch.appendingPathComponent("Cans", isDirectory: true))
         var config = Configuration()
         config.foreignKeysEnabled = true
         dbQueue = try DatabaseQueue(configuration: config)
@@ -157,6 +163,8 @@ public final class PantryStore: Sendable {
     @discardableResult
     public func sealPage(_ db: Database, url: String?, title: String, body: String?, excerpt: String?,
                          archive: Data, jarId: String, source: CaptureSource, now: Date = Date()) throws -> Item {
+        // A canned jar takes nothing new, a new seal of a page it holds included (ADR 0043).
+        guard !isCanned(jarId) else { throw CanningError.jarIsCanned(jarId) }
         var item = Item(
             body: body?.isEmpty == false ? body : nil,
             createdAt: now,
@@ -193,10 +201,11 @@ public final class PantryStore: Sendable {
     /// its own date and copy (Reseal); this one is never stamped again.
     ///
     /// Reads the item fresh. Returns the unsealed item, or nil, writing nothing, when the
-    /// item is gone or isn't sealed.
+    /// item is gone, isn't sealed, or is in a canned jar, which gives nothing up (ADR 0043).
     @discardableResult
     public func unseal(_ db: Database, itemId: String, now: Date = Date()) throws -> Item? {
-        guard var item = try Item.fetchOne(db, key: itemId), item.state == .sealed else { return nil }
+        guard var item = try Item.fetchOne(db, key: itemId), item.state == .sealed,
+              !(item.jarId.map(isCanned) ?? false) else { return nil }
         var meta = (item.meta.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
         if let jarId = item.jarId { meta[Tab.MetaKey.originJar] = jarId }
         meta[Item.unsealedAtMetaKey] = ISO8601DateFormatter().string(from: now)
