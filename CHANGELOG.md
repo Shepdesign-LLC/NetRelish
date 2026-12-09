@@ -17,7 +17,7 @@ Notable changes to NetRelish. Release notes for each preview are in `docs/releas
 - Web content is outside App Transport Security as in 0.6.0: an automated fix that removed the exception (#123) was put back (#126). No build shipped without it.
 - CI pins XcodeGen by version and hash, not by Homebrew (#119, ADR 0040).
 - The docs wiki synced after 0.6.0 (#113).
-- 0.7.0 notes and the changelog cut.
+- 0.7.0 notes and the changelog cut (#132).
 - Design comp for the Counter, smaller jars and the note in the Panel; not built (#116).
 - ADR 0039 proposes how cards move on a jar board; not built (#117).
 
