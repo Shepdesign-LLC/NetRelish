@@ -94,6 +94,18 @@ final class CaptureJarSealUITests: XCTestCase {
         XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "Move Tab to Jar doesn't list Meridian")
         target.click()
 
+        // Wait for the move itself before switching jars. ⌘4 is a menu key equivalent
+        // (Jars › Meridian), and the move has just changed which tab is in front, so the menu bar
+        // re-reads itself while the Tab menu is still closing. Pressed at once, ⌘4 can race that
+        // and be lost: the Bench stays on Juniper Bakery, and the test used to fail one step later
+        // saying the tab wasn't in Meridian's strip — on #118, #121 and #130, none of which touched
+        // this path. Meridian's own spoken value changes only once the move is written, so waiting
+        // for it lets the menus finish first, and a move that never happened fails here, saying
+        // so, instead of further on as a missing chip.
+        let meridian = jarTile(in: app, named: Self.targetJar)
+        XCTAssertTrue(waitForValue(of: meridian, toContain: "1 tab"),
+                      "Move Tab to Jar didn't move the tab into \(Self.targetJar): it says \(spokenValue(of: meridian))")
+
         // The tab left Juniper Bakery's strip; Meridian's has it.
         app.typeKey(Self.targetJarKey, modifierFlags: .command)
         XCTAssertTrue(chip(in: app, jar: Self.targetJar).waitForExistence(timeout: Self.timeout),
@@ -239,5 +251,21 @@ final class CaptureJarSealUITests: XCTestCase {
     @MainActor
     private func spokenValue(of element: XCUIElement) -> String {
         element.value as? String ?? ""
+    }
+
+    /// A jar's tile on the Shelf, by the name VoiceOver reads. The same as RearrangingUITests':
+    /// each UI test file carries its own steps so one can't break the other.
+    @MainActor
+    private func jarTile(in app: XCUIApplication, named jar: String) -> XCUIElement {
+        let shelf = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Shelf")).firstMatch
+        return shelf.descendants(matching: .any).matching(NSPredicate(format: "label == %@", jar)).firstMatch
+    }
+
+    /// Waits for a value to settle, since a move is written and then read back by the Shelf.
+    @MainActor
+    private func waitForValue(of element: XCUIElement, toContain text: String) -> Bool {
+        let matches = NSPredicate(format: "value CONTAINS %@", text)
+        let settled = XCTNSPredicateExpectation(predicate: matches, object: element)
+        return XCTWaiter().wait(for: [settled], timeout: Self.timeout) == .completed
     }
 }
