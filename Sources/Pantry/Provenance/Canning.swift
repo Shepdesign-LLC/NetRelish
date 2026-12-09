@@ -5,9 +5,9 @@
 // Canning is tamper-evident, not tamper-proof (ADR 0025), and it encrypts nothing. The
 // record lists each sealed page's id, title, address, seal date and the fingerprint of its
 // saved copy as it is on disk at canning. It is signed with a key this Mac keeps (in its
-// Secure Enclave where it can), and its fingerprint and the key are pinned apart from it
-// (the app pins them in the Keychain), so a record edited, replaced or deleted is noticed
-// as surely as a saved copy that changed.
+// Secure Enclave where it can), with the signing origin bound into the signature. Its
+// fingerprint, key, origin and signature version are pinned in the Keychain, so a record
+// edited, replaced or deleted is noticed as surely as a saved copy that changed.
 //
 // The record is a file beside the saved copies, not a field on `Jar` (ADR 0043): it is the
 // evidence, kept outside the database it vouches for, and the model doesn't change.
@@ -19,7 +19,7 @@ import GRDB
 // MARK: - The record
 
 /// What a canned jar held when it was canned. The bytes that are signed are
-/// `canonicalData()`, and they are kept exactly as signed (`CannedJar.record`).
+/// `canonicalData()`, kept exactly in `CannedJar.record` and bound to its signing origin.
 public struct CanRecord: Codable, Equatable, Sendable {
     /// One sealed page, as it was at canning.
     public struct Page: Codable, Equatable, Sendable {
@@ -87,16 +87,19 @@ public enum CanSignerKind: String, Codable, Sendable {
 
 /// A record's signature, and the public half of the key that made it.
 public struct CanSignature: Equatable, Sendable {
-    /// P-256 ECDSA over SHA-256 of the record, DER.
+    /// P-256 ECDSA over SHA-256 of the versioned signing data, DER.
     public let signature: Data
     /// The P-256 public key, X9.63.
     public let publicKey: Data
     public let signer: CanSignerKind
+    /// Nil is the legacy record-only signature; new signatures use version 2.
+    public let signatureVersion: Int?
 
-    public init(signature: Data, publicKey: Data, signer: CanSignerKind) {
+    public init(signature: Data, publicKey: Data, signer: CanSignerKind, signatureVersion: Int? = 2) {
         self.signature = signature
         self.publicKey = publicKey
         self.signer = signer
+        self.signatureVersion = signatureVersion
     }
 }
 
@@ -116,20 +119,28 @@ public struct EphemeralCanSigner: CanSigner {
 
     public func sign(_ record: Data) async throws -> CanSignature {
         let key = try P256.Signing.PrivateKey(rawRepresentation: key)
-        return CanSignature(signature: try key.signature(for: record).derRepresentation,
-                            publicKey: key.publicKey.x963Representation, signer: .test)
+        let publicKey = key.publicKey.x963Representation
+        let data = try CannedJar.signingData(record: record, publicKey: publicKey, signer: .test)
+        return CanSignature(signature: try key.signature(for: data).derRepresentation,
+                            publicKey: publicKey, signer: .test)
     }
 }
 
-/// A canned jar's fingerprint and key, kept apart from its record, so a record replaced or
-/// deleted on disk doesn't go unnoticed.
+/// A canned jar's fingerprint, key and signing origin, kept apart from its record, so a
+/// record replaced, relabeled or deleted on disk doesn't go unnoticed.
 public struct CanPin: Codable, Equatable, Sendable {
     public let fingerprint: String
     public let publicKey: Data
 
-    public init(fingerprint: String, publicKey: Data) {
+    /// Missing on legacy pins, which cannot authenticate signing origin.
+    public let signer: CanSignerKind?
+    public let signatureVersion: Int?
+
+    public init(fingerprint: String, publicKey: Data, signer: CanSignerKind? = nil, signatureVersion: Int? = nil) {
         self.fingerprint = fingerprint
         self.publicKey = publicKey
+        self.signer = signer
+        self.signatureVersion = signatureVersion
     }
 }
 
@@ -174,12 +185,15 @@ public struct CannedJar: Codable, Equatable, Sendable {
     public let signature: Data
     public let publicKey: Data
     public let signer: CanSignerKind
+    /// Absent in legacy envelopes. Never infer a version from the signature or label.
+    public let signatureVersion: Int?
 
     public init(record: Data, signature: CanSignature) {
         self.record = record
         self.signature = signature.signature
         self.publicKey = signature.publicKey
         self.signer = signature.signer
+        self.signatureVersion = signature.signatureVersion
     }
 
     /// The jar's fingerprint: SHA-256 of the record.
@@ -190,15 +204,39 @@ public struct CannedJar: Codable, Equatable, Sendable {
         try CanRecord.decoder.decode(CanRecord.self, from: record)
     }
 
-    /// Whether the signature is the key's, over exactly these bytes.
+    /// Domain-separated, canonical bytes for version 2. The trusted signer chooses the
+    /// origin from the actual key path, not from data read out of a `.can` file.
+    public static func signingData(record: Data, publicKey: Data, signer: CanSignerKind) throws -> Data {
+        struct SigningData: Encodable {
+            let domain = "com.shepdesign.netrelish.canning"
+            let version = 2
+            let record: Data
+            let publicKey: Data
+            let signer: CanSignerKind
+        }
+        return try CanRecord.encoder.encode(SigningData(record: record, publicKey: publicKey, signer: signer))
+    }
+
+    /// Whether the signature is the key's, over exactly these bytes and (in v2) origin.
     public var isSigned: Bool {
         guard let key = try? P256.Signing.PublicKey(x963Representation: publicKey),
               let signature = try? P256.Signing.ECDSASignature(derRepresentation: signature) else { return false }
-        return key.isValidSignature(signature, for: record)
+        let data: Data
+        switch signatureVersion {
+        case nil: data = record // Legacy: contents only, never verified signing origin.
+        case 2:
+            guard let bound = try? Self.signingData(record: record, publicKey: publicKey, signer: signer) else { return false }
+            data = bound
+        default: return false
+        }
+        return key.isValidSignature(signature, for: data)
     }
 
     /// What its pin should say.
-    public var pin: CanPin { CanPin(fingerprint: fingerprint, publicKey: publicKey) }
+    public var pin: CanPin {
+        CanPin(fingerprint: fingerprint, publicKey: publicKey,
+               signer: signatureVersion == nil ? nil : signer, signatureVersion: signatureVersion)
+    }
 }
 
 // MARK: - Where records are kept
@@ -295,6 +333,14 @@ public struct CanCheck: Equatable, Sendable {
         self.problems = problems
     }
 
+    /// Signing origin is a local, pinned claim, not portable hardware attestation.
+    /// Legacy labels and signatures without a matching trusted pin prove no origin.
+    public var verifiedSigner: CanSignerKind? {
+        guard let canned, canned.signatureVersion == 2, canned.isSigned,
+              !problems.contains(.signatureInvalid), !problems.contains(.pinMismatch) else { return nil }
+        return canned.signer
+    }
+
     /// Everything still matches.
     public var isIntact: Bool { problems.isEmpty }
 }
@@ -357,14 +403,14 @@ extension PantryStore {
     }
 
     /// Can This Jar's write. The jar must still hold exactly what was signed; then the record
-    /// is kept, its fingerprint and key pinned, and the record and every saved copy in the
-    /// jar marked read-only. From here the jar is locked for good. Returns the canned jar.
+    /// is kept and its fingerprint, key and signing origin pinned. The record and every
+    /// saved copy are marked read-only. The jar is locked for good. Returns the canned jar.
     @discardableResult
     public func can(_ db: Database, record: Data, signature: CanSignature, pins: any CanPins) throws -> CannedJar {
         let canned = CannedJar(record: record, signature: signature)
         let signed = try canned.decodedRecord()
         let current = try canRecord(db, jarId: signed.jarId, now: signed.cannedAt)
-        guard canned.isSigned, try current.canonicalData() == record else { throw CanningError.changedWhileSigning }
+        guard canned.signatureVersion == 2, canned.isSigned, try current.canonicalData() == record else { throw CanningError.changedWhileSigning }
 
         try cans.write(canned, for: signed.jarId)
         do {
