@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask for a feature
+    url: https://github.com/Shepdesign-LLC/NetRelish/discussions/categories/ideas
+    about: Ideas live in Discussions, where everyone can vote on them.
+  - name: Report a security problem
+    url: https://github.com/Shepdesign-LLC/NetRelish/security/advisories/new
+    about: Privately, please. SECURITY.md says how.
+  - name: Ask a question
+    url: https://github.com/Shepdesign-LLC/NetRelish/discussions
+    about: How something works, or whether it should.
