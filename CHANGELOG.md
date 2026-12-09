@@ -4,11 +4,27 @@ Notable changes to NetRelish. Release notes for each preview are in `docs/releas
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-09
+
 ### Added
-- The welcome sheet: three cards on jars, Brine and Seal, shown once at the first launch and again from Help › Welcome to NetRelish (ADR 0038).
-- Unseal: right-click a sealed card, or Bench › Unseal… on its saved copy, and the page leaves its jar for Brine. Its saved copy and seal date are kept, it stops counting as proof, and sealing it again makes a new seal (ADR 0041).
-- Jar notes: New Note on a jar's board, or Add Note… on a sealed page, writes a markdown note kept in the jar, with Write and Preview. A note on a sealed page stays outside its seal (ADR 0042).
-- Canning: Can This Jar… signs a record of every page sealed in a jar (Touch ID or the Mac's password) and locks the jar for good. Every canned jar is checked at launch and when it shows; anything changed, missing or added breaks its seal, by name (ADR 0043).
+- The welcome sheet: three cards on jars, Brine and Seal, shown once at the first launch of a build that has it (people updating from 0.6.0 too) and again from Help › Welcome to NetRelish (#114, ADR 0038).
+- Unseal: right-click a sealed card or a row in Sealed, or Bench › Unseal… on its saved copy, and after a question the page leaves its jar for Brine. Its saved copy and seal date are kept, it stops counting as proof, and sealing it again makes a new seal. Sealed cards and Sealed rows get a right-click menu (#127, ADR 0041).
+- Jar notes: New Note on a jar's board, Bench › New Note… (⌥⌘N), or Add Note… on a sealed page, writes a markdown note kept in the jar, with Write and Preview. A note on a sealed page stays outside its seal (#128, ADR 0042).
+- Canning: Can This Jar… signs a record of every page sealed in a jar (Touch ID or the Mac's password) and locks the jar for good. Every canned jar is checked at launch and when it shows; anything changed, missing or added breaks its seal, by name (#129, ADR 0043).
+
+### Changed
+- Zest MD's sanitizer is DOMPurify 3.5.0, in the app and in NOTICE (#125); the tests' pin moved first (#124).
+- Web content is outside App Transport Security as in 0.6.0: an automated fix that removed the exception (#123) was put back (#126). No build shipped without it.
+- CI pins XcodeGen by version and hash, not by Homebrew (#119, ADR 0040).
+- The docs wiki synced after 0.6.0 (#113).
+- 0.7.0 notes and the changelog cut (#132).
+- Design comp for the Counter, smaller jars and the note in the Panel; not built (#116).
+- ADR 0039 proposes how cards move on a jar board; not built (#117).
+
+### Fixed
+- Dragging a tab onto another tab or onto a jar works again; the window moves only from the title strip's empty stretches, not from a tab, the mark or + (#121, #122). Broken since the 0.6.0 window (#95, #102).
+- Five pointer routes get UI tests, and the title bar's view no longer spans the tabs (#115).
+- Two failing tab-drag UI tests and a temporary drag trace to measure them (#118); the trace is taken out again and never shipped (#130).
 
 ## 0.6.0 — 2026-11-21
 
