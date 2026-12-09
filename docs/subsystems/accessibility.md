@@ -41,7 +41,7 @@ forced, are in ADR 0036. This page is how it is put together. The window it sits
 ## What gets spoken, and by whom
 
 Spoken lines are user-facing copy and live as named statics beside the code that fires
-them, so a test pins each one: `Workbench.capturedLine` (`Sources/App/Workbench.swift:1586`),
+them, so a test pins each one: `Workbench.capturedLine` (`Sources/App/Workbench.swift:1559`),
 `sealedLine(jarName:)` (`:1210`), `sankLine(titles:)` (`:1074`),
 `ShelfView.boardLine(jarName:)`, `JarTile.movedLine(jarName:)`,
 `SmartJarRowView.restoreAnnouncement(jarName:)` (`Sources/Bench/BrineView.swift:207`),
@@ -104,12 +104,12 @@ at both ends rather than wrapping. The tab strip has the same shape with
 `focusSection()` so focus arrives as a whole.
 
 New keys and menu items are the table in ADR 0036. ⌘L goes through
-`Workbench.focusAddress()` (`Sources/App/Workbench.swift:1558`), a counter the address row
+`Workbench.focusAddress()` (`Sources/App/Workbench.swift:1531`), a counter the address row
 watches (`Sources/Bench/ShellRows.swift:160`), because the field is in another view.
 
 > ⚠️ **Every menu route into a jar must play the jar fill.** Tab › Move Tab to Jar
 > (`Sources/App/NetRelishApp.swift:192`), the tab's own Move to Jar
-> (`Sources/Bench/TabStrip.swift:269`) and Brine's Restore all take the drop's path so
+> (`Sources/Bench/TabStrip.swift:265`) and Brine's Restore all take the drop's path so
 > `fillJar(_:)` runs exactly once. A plain `moveTab` is silent and leaves the jar unfilled.
 > The same trap, from the drag side, is in [[rearranging]].
 

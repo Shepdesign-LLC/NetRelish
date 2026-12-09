@@ -41,12 +41,12 @@ copy either. Moving tabs and jars with the mouse is [[rearranging]]; compiling a
 | Title strip, address row and field, bottom bar | `TitleRow`, `SearchRow`, `AddressField`, `BottomBar` (`Sources/Bench/ShellRows.swift:40`, `:94`, `:182`, `:366`) |
 | The tabs, their widths, the jar's chip | `TabStrip` (`Sources/Bench/TabStrip.swift:63`), `TabStripLayout` (`Sources/Bench/TabStrip.swift:15`) |
 | The window's buttons on the 44pt strip | `WindowButtons.place` (`Sources/Bench/WindowChrome.swift:97`) |
-| The Shelf's tiles | `JarTile` (`Sources/Shelf/ShelfView.swift:460`) |
+| The Shelf's tiles | `JarTile` (`Sources/Shelf/ShelfView.swift:456`) |
 | The drawn jar and its shades | `NRFilledJar` (`Sources/UI/JarGlyph.swift:255`), `JarPaint.edge300` / `edgeInk` (`Sources/UI/JarGlyph.swift:70`, `:88`) |
 | The float shadow | `nrFloat(cornerRadius:)` (`Sources/UI/FloatShadow.swift:47`) |
-| Seal's phases | `Workbench.sealActiveTab` (`Sources/App/Workbench.swift:1129`), `sealPhase` (`:1113`) |
+| Seal's phases | `Workbench.sealActiveTab` (`Sources/App/Workbench.swift:1102`), `sealPhase` (`:1113`) |
 | Seal's one overlay | `SealOverlay` (`Sources/Bench/Seal/SealOverlay.swift:27`), placed by `sealOverlay(_:)` and fed by `sealAnchor(_:)` (`Sources/Bench/Seal/SealAnchors.swift:43`, `:34`) |
-| The jar-fill drip | `JarFillDriver` (`Sources/Shelf/JarFill.swift:27`), started by `Workbench.fillJar(_:)` (`Sources/App/Workbench.swift:1244`) |
+| The jar-fill drip | `JarFillDriver` (`Sources/Shelf/JarFill.swift:27`), started by `Workbench.fillJar(_:)` (`Sources/App/Workbench.swift:1217`) |
 
 ## Seal: the Workbench decides, the overlay presents
 
@@ -63,7 +63,7 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > Non-negotiable 3. The comp closes it at +640ms; the app can't, because the write can fail
 > and Seal from Shortcuts has no motion. So the Workbench keeps a picture of the closed tab,
 > `sealHeldTab`, which the strip draws at its old place through `stripTabs`
-> (`Sources/App/Workbench.swift:1230`). A 4s safety task (`endSealLater`, `:1209`) lets go of it
+> (`Sources/App/Workbench.swift:1203`). A 4s safety task (`endSealLater`, `:1209`) lets go of it
 > if no overlay does.
 
 > ⚠️ **The held picture is an animation anchor and nothing else.** It is never the selected
@@ -75,7 +75,7 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > the strip counts places in `workbench.tabs` (`Sources/Bench/TabStrip.swift:107`), so the
 > picture is never one of them. `SealPhaseTests` holds this.
 
-> ⚠️ **The failure line waits for phase B.** `reportSealFailure` (`Sources/App/Workbench.swift:1185`)
+> ⚠️ **The failure line waits for phase B.** `reportSealFailure` (`Sources/App/Workbench.swift:1158`)
 > says "Couldn’t seal this page" no sooner than 700ms after the press. A test that checks
 > `fillStatus` after a failed Seal must wait for it, as `SealPhaseTests` does.
 
