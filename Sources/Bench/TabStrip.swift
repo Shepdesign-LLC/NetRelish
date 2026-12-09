@@ -231,15 +231,11 @@ struct TabStrip: View {
                 .onKeyPress(.leftArrow) { focusNeighbor(of: tab, in: order, offset: -1) }
                 .onKeyPress(.rightArrow) { focusNeighbor(of: tab, in: order, offset: 1) }
                 .contextMenu { menu(for: tab) }
-                .draggable(tracedPayload(for: tab))   // TEMPORARY trace, see Workbench.dragTrace
+                .draggable(DragPayload.tab(tab.id).string)
                 .dropDestination(for: String.self) { payloads, _ in
-                    workbench.dragTrace("dropped on tab \(tab.title ?? "untitled")")   // TEMPORARY trace
-                    return workbench.drop(payloads, onTab: tab)
+                    workbench.drop(payloads, onTab: tab)
                 } isTargeted: { over in
-                    if over {
-                        dropTarget = tab.id
-                        workbench.dragTrace("over tab \(tab.title ?? "untitled")")   // TEMPORARY trace
-                    } else if dropTarget == tab.id { dropTarget = nil }
+                    if over { dropTarget = tab.id } else if dropTarget == tab.id { dropTarget = nil }
                 }
         }
     }
@@ -339,14 +335,6 @@ struct TabStrip: View {
     /// "Pricing is already first."
     static func endLine(tabName: String, first: Bool) -> String {
         "\(tabName) is already \(first ? "first" : "last")."
-    }
-
-    /// TEMPORARY. `.draggable` takes an autoclosure, so this runs at the moment the drag
-    /// begins — if nothing appears in the status line, `.draggable` was never asked, and the
-    /// gesture never became a drag. Remove with `Workbench.dragTrace`.
-    private func tracedPayload(for tab: Tab) -> String {
-        workbench.dragTrace("picked up \(tab.title ?? "a tab")", startingOver: true)
-        return DragPayload.tab(tab.id).string
     }
 
 }

@@ -27,13 +27,13 @@ says to VoiceOver follows [[accessibility]], and its one stored key is listed in
 |---|---|---|
 | `WelcomeText` | `Sources/App/WelcomeSheet.swift:19` | Every word: the three cards, the buttons, the Help item, "2 of 3" (`:39`) and the line VoiceOver hears for a card (`:43`). |
 | `WelcomeSheet` | `Sources/App/WelcomeSheet.swift:54` | The view. It keeps which card is showing and nothing else, and reports how it closed through `done(start)`. |
-| The Workbench's welcome state | `Sources/App/Workbench.swift:1662` | `showingWelcome`, the `welcome.seen` flag, and the three calls below. |
+| The Workbench's welcome state | `Sources/App/Workbench.swift:1635` | `showingWelcome`, the `welcome.seen` flag, and the three calls below. |
 | The sheet's place in the window | `Sources/App/NetRelishApp.swift:467` | A `.task` that asks once the window is up, and the `.sheet` with its `onDismiss`. |
 | Help's item | `Sources/App/NetRelishApp.swift:112` | Sets `showingWelcome`; it works whether or not the sheet was seen. |
 
 ## When it opens, and when it counts as seen
 
-`welcomeAtFirstLaunch()` (`Sources/App/Workbench.swift:1681`) opens the sheet when the app
+`welcomeAtFirstLaunch()` (`Sources/App/Workbench.swift:1654`) opens the sheet when the app
 marked this launch as its own and `welcome.seen` is not set. `closeWelcome(start:)`
 (`:1690`) closes it. `welcomeClosed()` (`:1696`) runs from the sheet's `onDismiss`: it sets
 `welcome.seen`, and after Start it asks for the address field through `focusAddress()`.
