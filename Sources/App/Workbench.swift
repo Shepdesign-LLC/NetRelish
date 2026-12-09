@@ -716,6 +716,9 @@ final class Workbench {
 
     /// The sweep: every few seconds, sink what is past its shelf life; every second, tick the clock.
     func runSweep() async {
+        #if DEBUG
+        if UITestFixture.noSweep { return }   // TEMPORARY: the menu-hold experiment's control
+        #endif
         var ticks = 0
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(1))
