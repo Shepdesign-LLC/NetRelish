@@ -84,36 +84,73 @@ final class CaptureJarSealUITests: XCTestCase {
         let app = launch()
         openFixturePage(in: app)
 
+        // Meridian starts empty, so its count going to one tab can only be this move.
+        let meridian = jarTile(in: app, named: Self.targetJar)
+        XCTAssertTrue(spokenValue(of: meridian).contains("0 tabs"),
+                      "\(Self.targetJar) didn't start empty, so its count can't show the move: \(spokenValue(of: meridian))")
+
         let tabMenu = app.menuBars.menuBarItems["Tab"]
         XCTAssertTrue(tabMenu.waitForExistence(timeout: Self.timeout), "There's no Tab menu")
         tabMenu.click()
         let move = tabMenu.menuItems["Move Tab to Jar"]
         XCTAssertTrue(move.waitForExistence(timeout: Self.timeout), "The Tab menu has no Move Tab to Jar")
+        XCTAssertTrue(move.isEnabled, "Move Tab to Jar is disabled: the app has no page in front")
         move.click()
         let target = move.menuItems[Self.targetJar]
         XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "Move Tab to Jar doesn't list Meridian")
         target.click()
 
-        // Wait for the move itself before switching jars. ⌘4 is a menu key equivalent
-        // (Jars › Meridian), and the move has just changed which tab is in front, so the menu bar
-        // re-reads itself while the Tab menu is still closing. Pressed at once, ⌘4 can race that
-        // and be lost: the Bench stays on Juniper Bakery, and the test used to fail one step later
-        // saying the tab wasn't in Meridian's strip — on #118, #121 and #130, none of which touched
-        // this path. Meridian's own spoken value changes only once the move is written, so waiting
-        // for it lets the menus finish first, and a move that never happened fails here, saying
-        // so, instead of further on as a missing chip.
-        let meridian = jarTile(in: app, named: Self.targetJar)
-        XCTAssertTrue(waitForValue(of: meridian, toContain: "1 tab"),
-                      "Move Tab to Jar didn't move the tab into \(Self.targetJar): it says \(spokenValue(of: meridian))")
+        // Checkpoint: Meridian's own count says the tab arrived. The move is written inside the
+        // menu's action, so this passes as soon as the click has run it; it does not show the
+        // menus have closed, since the count and the menus change in the same call. On CI the
+        // click has twice run nothing at all (#118 and #130: the app did as little after it as
+        // after a click that opens a submenu), and the test then failed one step later as a
+        // missing chip. If that happens again it fails here, saying what the app looked like.
+        guard moved(in: app, by: "Tab › Move Tab to Jar › \(Self.targetJar)", menu: move, item: target) else { return }
 
-        // The tab left Juniper Bakery's strip; Meridian's has it.
+        // ⌘4 (Jars › Meridian) brings Meridian to the Bench: its strip, then the tab in it.
         app.typeKey(Self.targetJarKey, modifierFlags: .command)
+        let meridianStrip = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "\(Self.targetJar) tabs")).firstMatch
+        if !meridianStrip.waitForExistence(timeout: Self.timeout) {
+            let firstStrip = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "\(Self.firstJar) tabs")).firstMatch
+            XCTFail("""
+                ⌘\(Self.targetJarKey) didn't bring \(Self.targetJar) to the Bench. The move itself had \
+                happened: \(Self.targetJar) says \(spokenValue(of: meridian)).
+                \(Self.firstJar)'s strip still in front: \(firstStrip.exists)
+                tree as XCUITest sees it:
+                \(app.debugDescription)
+                """)
+            return
+        }
         XCTAssertTrue(chip(in: app, jar: Self.targetJar).waitForExistence(timeout: Self.timeout),
-                      "The tab isn't in Meridian's tabs after Move Tab to Jar")
+                      "\(Self.targetJar)'s strip is in front but doesn't have the tab after Move Tab to Jar")
         // It changed jars, so it loads again in Meridian's own profile (non-negotiable 6).
         waitForPage(in: app)
 
         sealAndCheck(in: app, jar: Self.targetJar)
+    }
+
+    // MARK: Experiments — TEMPORARY. Each always fails, to report what it saw; neither merges.
+
+    /// How long a menu is held open in the experiments: past one sweep, whatever its phase.
+    /// `Workbench.runSweep` sweeps every 5 seconds, and each sweep writes the tab in front
+    /// (`touchActiveTab`), which the menu bar reads through `pageInFront`, so the menu bar is
+    /// rebuilt at least that often — open menu or not.
+    static let holdPastASweep: TimeInterval = 7
+
+    /// EXPERIMENT: does a rebuild of the menu bar while the Tab menu is open lose the click
+    /// that follows? Holds Tab open past a sweep, then goes on as the test above does.
+    @MainActor
+    func testExperimentTabMenuHeldOpenPastASweep() throws {
+        menuHoldExperiment(holdingTabMenu: Self.holdPastASweep, holdingSubmenu: 0)
+    }
+
+    /// EXPERIMENT: the same, with Tab › Move Tab to Jar open during the hold instead.
+    @MainActor
+    func testExperimentMoveSubmenuHeldOpenPastASweep() throws {
+        menuHoldExperiment(holdingTabMenu: 0, holdingSubmenu: Self.holdPastASweep)
     }
 
     // MARK: Steps
@@ -211,6 +248,65 @@ final class CaptureJarSealUITests: XCTestCase {
         XCTAssertTrue(sealed.waitForExistence(timeout: Self.timeout), "The page isn't in Sealed")
         XCTAssertTrue(spokenValue(of: sealed).contains("in \(jar)"),
                       "Sealed doesn't say the page is in \(jar): \(spokenValue(of: sealed))")
+    }
+
+    /// Waits for Meridian's count to say the tab arrived after `step`, a menu click that should
+    /// have moved it. If it never does, fails saying where the tab is and whether the menu is
+    /// still on screen, with the whole tree, and returns false.
+    @MainActor
+    private func moved(in app: XCUIApplication, by step: String, menu: XCUIElement, item: XCUIElement) -> Bool {
+        let meridian = jarTile(in: app, named: Self.targetJar)
+        if waitForValue(of: meridian, toContain: "1 tab") { return true }
+        // `exists` first: reading any other attribute of an element that has gone fails the
+        // test there, before this message is recorded.
+        let menuState = menu.exists ? "hittable \(menu.isHittable), enabled \(menu.isEnabled)" : "gone from the tree"
+        let itemState = item.exists ? "hittable \(item.isHittable)" : "gone from the tree"
+        XCTFail("""
+            \(step) didn't move the tab: \(Self.targetJar) says \(spokenValue(of: meridian)).
+            \(Self.firstJar) says \(spokenValue(of: jarTile(in: app, named: Self.firstJar))); \
+            the tab still in its strip: \(chip(in: app, jar: Self.firstJar).exists)
+            Move Tab to Jar: \(menuState); \(Self.targetJar) in it: \(itemState)
+            tree as XCUITest sees it:
+            \(app.debugDescription)
+            """)
+        return false
+    }
+
+    /// The experiments' one route: the real test's menu steps, with Tab held open, or Move Tab
+    /// to Jar held open, for a while before the next click. Not a wait for anything: the hold
+    /// is the thing under test, a person reading the menu before choosing. Ends in a failure
+    /// that reports what it saw, whatever it saw.
+    @MainActor
+    private func menuHoldExperiment(holdingTabMenu: TimeInterval, holdingSubmenu: TimeInterval) {
+        let app = launch()
+        openFixturePage(in: app)
+        let meridian = jarTile(in: app, named: Self.targetJar)
+        XCTAssertTrue(spokenValue(of: meridian).contains("0 tabs"),
+                      "\(Self.targetJar) didn't start empty, so its count can't show the move: \(spokenValue(of: meridian))")
+
+        let tabMenu = app.menuBars.menuBarItems["Tab"]
+        XCTAssertTrue(tabMenu.waitForExistence(timeout: Self.timeout), "There's no Tab menu")
+        tabMenu.click()
+        let move = tabMenu.menuItems["Move Tab to Jar"]
+        XCTAssertTrue(move.waitForExistence(timeout: Self.timeout), "The Tab menu has no Move Tab to Jar")
+        Thread.sleep(forTimeInterval: holdingTabMenu)
+        let afterTabHold = move.exists ? "hittable \(move.isHittable)" : "gone from the tree"
+        move.click()
+        let target = move.menuItems[Self.targetJar]
+        XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "Move Tab to Jar doesn't list Meridian")
+        Thread.sleep(forTimeInterval: holdingSubmenu)
+        let afterSubmenuHold = target.exists ? "hittable \(target.isHittable)" : "gone from the tree"
+        target.click()
+
+        let didMove = waitForValue(of: meridian, toContain: "1 tab")
+        XCTFail("""
+            EXPERIMENT, reporting (it always fails): Tab held open \(holdingTabMenu) s, \
+            Move Tab to Jar held open \(holdingSubmenu) s.
+            Move Tab to Jar after the Tab hold: \(afterTabHold). \
+            \(Self.targetJar) in it after the submenu hold: \(afterSubmenuHold).
+            The click moved the tab: \(didMove). \(Self.targetJar) says \(spokenValue(of: meridian)); \
+            \(Self.firstJar) says \(spokenValue(of: jarTile(in: app, named: Self.firstJar))).
+            """)
     }
 
     // MARK: Finding things
