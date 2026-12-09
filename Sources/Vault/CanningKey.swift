@@ -31,7 +31,7 @@ struct MacCanSigner: CanSigner {
         if SecureEnclave.isAvailable, let key = try? enclaveKey(context) {
             // Signing with this key is what asks for Touch ID; a Cancel there stops canning.
             let publicKey = key.publicKey.x963Representation
-            let data = try CannedJar.signingData(record: record, publicKey: publicKey, signer: .secureEnclave)
+            let data = try CanSignature.signingData(record: record, publicKey: publicKey, signer: .secureEnclave)
             let signature = try key.signature(for: data)
             return CanSignature(signature: signature.derRepresentation,
                                 publicKey: publicKey, signer: .secureEnclave)
@@ -40,7 +40,7 @@ struct MacCanSigner: CanSigner {
         _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: Self.reason)
         let key = try keychainKey()
         let publicKey = key.publicKey.x963Representation
-        let data = try CannedJar.signingData(record: record, publicKey: publicKey, signer: .keychain)
+        let data = try CanSignature.signingData(record: record, publicKey: publicKey, signer: .keychain)
         return CanSignature(signature: try key.signature(for: data).derRepresentation,
                             publicKey: publicKey, signer: .keychain)
     }
