@@ -18,11 +18,6 @@ enum UITestFixture {
     /// environment variable or a default can't switch it on.
     static let isOn: Bool = ProcessInfo.processInfo.arguments.contains(argument)
 
-    /// `-NRUITestNoSweep YES`, in the fixture's launch only: the sweep never starts, so a menu
-    /// can be held open with nothing writing the tab in front under it. TEMPORARY: the control
-    /// for CaptureJarSealUITests' menu-hold experiments, removed with them.
-    static let noSweep: Bool = isOn && ProcessInfo.processInfo.arguments.contains("-NRUITestNoSweep")
-
     /// The scheme the fixture page is served on. WebKit doesn't handle it, so without the
     /// fixture a link to it is another app's (`JarWebView.handoff`), as it always was.
     static let scheme = "nr-fixture"
