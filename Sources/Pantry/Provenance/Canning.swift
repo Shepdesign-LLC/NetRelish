@@ -5,9 +5,9 @@
 // Canning is tamper-evident, not tamper-proof (ADR 0025), and it encrypts nothing. The
 // record lists each sealed page's id, title, address, seal date and the fingerprint of its
 // saved copy as it is on disk at canning. It is signed with a key this Mac keeps (in its
-// Secure Enclave where it can). The signature binds the record, key and signing origin;
-// its fingerprint, key, origin and format are pinned apart from it in the Keychain. A
-// record edited, replaced or deleted is noticed as surely as a saved copy that changed.
+// Secure Enclave where it can), with the signing origin bound into the signature. Its
+// fingerprint, key, origin and signature version are pinned in the Keychain, so a record
+// edited, replaced or deleted is noticed as surely as a saved copy that changed.
 //
 // The record is a file beside the saved copies, not a field on `Jar` (ADR 0043): it is the
 // evidence, kept outside the database it vouches for, and the model doesn't change.
@@ -18,8 +18,8 @@ import GRDB
 
 // MARK: - The record
 
-/// What a canned jar held when it was canned. Its `canonicalData()` bytes are kept
-/// exactly in `CannedJar.record` and bound into its signed envelope.
+/// What a canned jar held when it was canned. The bytes that are signed are
+/// `canonicalData()`, kept exactly in `CannedJar.record` and bound to its signing origin.
 public struct CanRecord: Codable, Equatable, Sendable {
     /// One sealed page, as it was at canning.
     public struct Page: Codable, Equatable, Sendable {
@@ -92,7 +92,7 @@ public struct CanSignature: Equatable, Sendable {
     /// The P-256 public key, X9.63.
     public let publicKey: Data
     public let signer: CanSignerKind
-    /// Nil only for envelopes made before signer provenance was authenticated.
+    /// Nil is the legacy record-only signature; new signatures use version 2.
     public let signatureVersion: Int?
 
     public init(signature: Data, publicKey: Data, signer: CanSignerKind, signatureVersion: Int? = 2) {
@@ -100,19 +100,6 @@ public struct CanSignature: Equatable, Sendable {
         self.publicKey = publicKey
         self.signer = signer
         self.signatureVersion = signatureVersion
-    }
-
-    /// Domain-separated, unambiguous bytes shared by the trusted signers and verifier.
-    /// The signer kind must come from the key path used, never from a file's claim.
-    public static func signingData(record: Data, publicKey: Data, signer: CanSignerKind) throws -> Data {
-        struct Envelope: Encodable {
-            let purpose = "netrelish.canned-jar"
-            let version = 2
-            let record: Data
-            let publicKey: Data
-            let signer: CanSignerKind
-        }
-        return try CanRecord.encoder.encode(Envelope(record: record, publicKey: publicKey, signer: signer))
     }
 }
 
@@ -133,19 +120,19 @@ public struct EphemeralCanSigner: CanSigner {
     public func sign(_ record: Data) async throws -> CanSignature {
         let key = try P256.Signing.PrivateKey(rawRepresentation: key)
         let publicKey = key.publicKey.x963Representation
-        let data = try CanSignature.signingData(record: record, publicKey: publicKey, signer: .test)
+        let data = try CannedJar.signingData(record: record, publicKey: publicKey, signer: .test)
         return CanSignature(signature: try key.signature(for: data).derRepresentation,
                             publicKey: publicKey, signer: .test)
     }
 }
 
-/// A canned jar's fingerprint and key, kept apart from its record, so a record replaced or
-/// deleted on disk doesn't go unnoticed.
+/// A canned jar's fingerprint, key and signing origin, kept apart from its record, so a
+/// record replaced, relabeled or deleted on disk doesn't go unnoticed.
 public struct CanPin: Codable, Equatable, Sendable {
     public let fingerprint: String
     public let publicKey: Data
 
-    /// Nil on old pins: those pins cannot authenticate a signing origin.
+    /// Missing on legacy pins, which cannot authenticate signing origin.
     public let signer: CanSignerKind?
     public let signatureVersion: Int?
 
@@ -198,7 +185,7 @@ public struct CannedJar: Codable, Equatable, Sendable {
     public let signature: Data
     public let publicKey: Data
     public let signer: CanSignerKind
-    /// Missing on legacy envelopes, whose signer label was not signed.
+    /// Absent in legacy envelopes. Never infer a version from the signature or label.
     public let signatureVersion: Int?
 
     public init(record: Data, signature: CanSignature) {
@@ -217,34 +204,38 @@ public struct CannedJar: Codable, Equatable, Sendable {
         try CanRecord.decoder.decode(CanRecord.self, from: record)
     }
 
-    /// Whether the signature is the key's, over exactly these bytes.
+    /// Domain-separated, canonical bytes for version 2. The trusted signer chooses the
+    /// origin from the actual key path, not from data read out of a `.can` file.
+    public static func signingData(record: Data, publicKey: Data, signer: CanSignerKind) throws -> Data {
+        struct SigningData: Encodable {
+            let domain = "com.shepdesign.netrelish.canning"
+            let version = 2
+            let record: Data
+            let publicKey: Data
+            let signer: CanSignerKind
+        }
+        return try CanRecord.encoder.encode(SigningData(record: record, publicKey: publicKey, signer: signer))
+    }
+
+    /// Whether the signature is the key's, over exactly these bytes and (in v2) origin.
     public var isSigned: Bool {
         guard let key = try? P256.Signing.PublicKey(x963Representation: publicKey),
               let signature = try? P256.Signing.ECDSASignature(derRepresentation: signature) else { return false }
         let data: Data
         switch signatureVersion {
-        case nil: data = record // Legacy content verification only; never authenticates signer.
+        case nil: data = record // Legacy: contents only, never verified signing origin.
         case 2:
-            guard let envelope = try? CanSignature.signingData(record: record, publicKey: publicKey, signer: signer) else {
-                return false
-            }
-            data = envelope
+            guard let bound = try? Self.signingData(record: record, publicKey: publicKey, signer: signer) else { return false }
+            data = bound
         default: return false
         }
         return key.isValidSignature(signature, for: data)
     }
 
-    /// What its pin should say. Never promote an unsigned legacy label into a trusted pin.
+    /// What its pin should say.
     public var pin: CanPin {
         CanPin(fingerprint: fingerprint, publicKey: publicKey,
-               signer: signatureVersion == 2 ? signer : nil, signatureVersion: signatureVersion)
-    }
-
-    /// A signature alone is a self-assertion, not proof of key origin. The app's trusted
-    /// signing path must also have pinned this exact origin and key in the Keychain.
-    public func verifiedSigner(matching pin: CanPin?) -> CanSignerKind? {
-        guard signatureVersion == 2, isSigned, pin == self.pin else { return nil }
-        return signer
+               signer: signatureVersion == nil ? nil : signer, signatureVersion: signatureVersion)
     }
 }
 
@@ -345,6 +336,14 @@ public struct CanCheck: Equatable, Sendable {
         self.verifiedSigner = canned?.verifiedSigner(matching: pin)
     }
 
+    /// Signing origin is a local, pinned claim, not portable hardware attestation.
+    /// Legacy labels and signatures without a matching trusted pin prove no origin.
+    public var verifiedSigner: CanSignerKind? {
+        guard let canned, canned.signatureVersion == 2, canned.isSigned,
+              !problems.contains(.signatureInvalid), !problems.contains(.pinMismatch) else { return nil }
+        return canned.signer
+    }
+
     /// Everything still matches.
     public var isIntact: Bool { problems.isEmpty }
 }
@@ -407,8 +406,8 @@ extension PantryStore {
     }
 
     /// Can This Jar's write. The jar must still hold exactly what was signed; then the record
-    /// is kept, its fingerprint and key pinned, and the record and every saved copy in the
-    /// jar marked read-only. From here the jar is locked for good. Returns the canned jar.
+    /// is kept and its fingerprint, key and signing origin pinned. The record and every
+    /// saved copy are marked read-only. The jar is locked for good. Returns the canned jar.
     @discardableResult
     public func can(_ db: Database, record: Data, signature: CanSignature, pins: any CanPins) throws -> CannedJar {
         let canned = CannedJar(record: record, signature: signature)
