@@ -326,11 +326,14 @@ public struct CanCheck: Equatable, Sendable {
     public let canned: CannedJar?
     public let record: CanRecord?
     public let problems: [CanProblem]
+    /// Only the origin authenticated by both the signature and the trusted pin.
+    public let verifiedSigner: CanSignerKind?
 
-    public init(canned: CannedJar?, record: CanRecord?, problems: [CanProblem]) {
+    public init(canned: CannedJar?, record: CanRecord?, problems: [CanProblem], pin: CanPin? = nil) {
         self.canned = canned
         self.record = record
         self.problems = problems
+        self.verifiedSigner = canned?.verifiedSigner(matching: pin)
     }
 
     /// Signing origin is a local, pinned claim, not portable hardware attestation.
@@ -459,6 +462,7 @@ extension PantryStore {
         for item in current where !recorded.contains(item.id) {
             problems.append(.pageAdded(item.title.isEmpty ? (item.url ?? "Untitled") : item.title))
         }
-        return CanCheck(canned: canned, record: record, problems: problems)
+        return CanCheck(canned: canned, record: record, problems: problems,
+                        pin: pin)
     }
 }

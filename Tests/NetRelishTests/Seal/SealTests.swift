@@ -477,7 +477,7 @@ private struct FixedSummarizer: Summarizer {
         let check = try #require(bench.canChecks[jar.id])
         #expect(check.isIntact)
         #expect(check.record?.pages.map(\.title) == ["Invoice terms"])
-        #expect(check.canned?.signer == .test)
+        #expect(check.verifiedSigner == .test)
     }
 
     @Test("A canned jar turns away new tabs, moves, seals and Unseal, and says why")
@@ -561,6 +561,7 @@ private struct FixedSummarizer: Summarizer {
         #expect(CanText.boardLine(canned: false, check: nil) == nil)
         #expect(CanText.boardLine(canned: true, check: nil)?.text == "Canned · \(CanText.checking)")
         #expect(CanText.signer(.secureEnclave) == "This Mac’s Secure Enclave")
+        #expect(CanText.signer(nil) == "Signing origin not verified")
         #expect(CanText.problem(.recordMissing) == "Its signed record is gone.")
     }
 }
