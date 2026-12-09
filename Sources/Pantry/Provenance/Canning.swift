@@ -5,9 +5,9 @@
 // Canning is tamper-evident, not tamper-proof (ADR 0025), and it encrypts nothing. The
 // record lists each sealed page's id, title, address, seal date and the fingerprint of its
 // saved copy as it is on disk at canning. It is signed with a key this Mac keeps (in its
-// Secure Enclave where it can), and its fingerprint and the key are pinned apart from it
-// (the app pins them in the Keychain), so a record edited, replaced or deleted is noticed
-// as surely as a saved copy that changed.
+// Secure Enclave where it can). The signature binds the record, key and signing origin;
+// its fingerprint, key, origin and format are pinned apart from it in the Keychain. A
+// record edited, replaced or deleted is noticed as surely as a saved copy that changed.
 //
 // The record is a file beside the saved copies, not a field on `Jar` (ADR 0043): it is the
 // evidence, kept outside the database it vouches for, and the model doesn't change.
@@ -18,8 +18,8 @@ import GRDB
 
 // MARK: - The record
 
-/// What a canned jar held when it was canned. The bytes that are signed are
-/// `canonicalData()`, and they are kept exactly as signed (`CannedJar.record`).
+/// What a canned jar held when it was canned. Its `canonicalData()` bytes are kept
+/// exactly in `CannedJar.record` and bound into its signed envelope.
 public struct CanRecord: Codable, Equatable, Sendable {
     /// One sealed page, as it was at canning.
     public struct Page: Codable, Equatable, Sendable {
@@ -87,16 +87,32 @@ public enum CanSignerKind: String, Codable, Sendable {
 
 /// A record's signature, and the public half of the key that made it.
 public struct CanSignature: Equatable, Sendable {
-    /// P-256 ECDSA over SHA-256 of the record, DER.
+    /// P-256 ECDSA over SHA-256 of the versioned signing data, DER.
     public let signature: Data
     /// The P-256 public key, X9.63.
     public let publicKey: Data
     public let signer: CanSignerKind
+    /// Nil only for envelopes made before signer provenance was authenticated.
+    public let signatureVersion: Int?
 
-    public init(signature: Data, publicKey: Data, signer: CanSignerKind) {
+    public init(signature: Data, publicKey: Data, signer: CanSignerKind, signatureVersion: Int? = 2) {
         self.signature = signature
         self.publicKey = publicKey
         self.signer = signer
+        self.signatureVersion = signatureVersion
+    }
+
+    /// Domain-separated, unambiguous bytes shared by the trusted signers and verifier.
+    /// The signer kind must come from the key path used, never from a file's claim.
+    public static func signingData(record: Data, publicKey: Data, signer: CanSignerKind) throws -> Data {
+        struct Envelope: Encodable {
+            let purpose = "netrelish.canned-jar"
+            let version = 2
+            let record: Data
+            let publicKey: Data
+            let signer: CanSignerKind
+        }
+        return try CanRecord.encoder.encode(Envelope(record: record, publicKey: publicKey, signer: signer))
     }
 }
 
@@ -116,8 +132,10 @@ public struct EphemeralCanSigner: CanSigner {
 
     public func sign(_ record: Data) async throws -> CanSignature {
         let key = try P256.Signing.PrivateKey(rawRepresentation: key)
-        return CanSignature(signature: try key.signature(for: record).derRepresentation,
-                            publicKey: key.publicKey.x963Representation, signer: .test)
+        let publicKey = key.publicKey.x963Representation
+        let data = try CanSignature.signingData(record: record, publicKey: publicKey, signer: .test)
+        return CanSignature(signature: try key.signature(for: data).derRepresentation,
+                            publicKey: publicKey, signer: .test)
     }
 }
 
@@ -127,9 +145,15 @@ public struct CanPin: Codable, Equatable, Sendable {
     public let fingerprint: String
     public let publicKey: Data
 
-    public init(fingerprint: String, publicKey: Data) {
+    /// Nil on old pins: those pins cannot authenticate a signing origin.
+    public let signer: CanSignerKind?
+    public let signatureVersion: Int?
+
+    public init(fingerprint: String, publicKey: Data, signer: CanSignerKind? = nil, signatureVersion: Int? = nil) {
         self.fingerprint = fingerprint
         self.publicKey = publicKey
+        self.signer = signer
+        self.signatureVersion = signatureVersion
     }
 }
 
@@ -174,12 +198,15 @@ public struct CannedJar: Codable, Equatable, Sendable {
     public let signature: Data
     public let publicKey: Data
     public let signer: CanSignerKind
+    /// Missing on legacy envelopes, whose signer label was not signed.
+    public let signatureVersion: Int?
 
     public init(record: Data, signature: CanSignature) {
         self.record = record
         self.signature = signature.signature
         self.publicKey = signature.publicKey
         self.signer = signature.signer
+        self.signatureVersion = signature.signatureVersion
     }
 
     /// The jar's fingerprint: SHA-256 of the record.
@@ -194,11 +221,31 @@ public struct CannedJar: Codable, Equatable, Sendable {
     public var isSigned: Bool {
         guard let key = try? P256.Signing.PublicKey(x963Representation: publicKey),
               let signature = try? P256.Signing.ECDSASignature(derRepresentation: signature) else { return false }
-        return key.isValidSignature(signature, for: record)
+        let data: Data
+        switch signatureVersion {
+        case nil: data = record // Legacy content verification only; never authenticates signer.
+        case 2:
+            guard let envelope = try? CanSignature.signingData(record: record, publicKey: publicKey, signer: signer) else {
+                return false
+            }
+            data = envelope
+        default: return false
+        }
+        return key.isValidSignature(signature, for: data)
     }
 
-    /// What its pin should say.
-    public var pin: CanPin { CanPin(fingerprint: fingerprint, publicKey: publicKey) }
+    /// What its pin should say. Never promote an unsigned legacy label into a trusted pin.
+    public var pin: CanPin {
+        CanPin(fingerprint: fingerprint, publicKey: publicKey,
+               signer: signatureVersion == 2 ? signer : nil, signatureVersion: signatureVersion)
+    }
+
+    /// A signature alone is a self-assertion, not proof of key origin. The app's trusted
+    /// signing path must also have pinned this exact origin and key in the Keychain.
+    public func verifiedSigner(matching pin: CanPin?) -> CanSignerKind? {
+        guard signatureVersion == 2, isSigned, pin == self.pin else { return nil }
+        return signer
+    }
 }
 
 // MARK: - Where records are kept
@@ -288,11 +335,14 @@ public struct CanCheck: Equatable, Sendable {
     public let canned: CannedJar?
     public let record: CanRecord?
     public let problems: [CanProblem]
+    /// Only the origin authenticated by both the signature and the trusted pin.
+    public let verifiedSigner: CanSignerKind?
 
-    public init(canned: CannedJar?, record: CanRecord?, problems: [CanProblem]) {
+    public init(canned: CannedJar?, record: CanRecord?, problems: [CanProblem], pin: CanPin? = nil) {
         self.canned = canned
         self.record = record
         self.problems = problems
+        self.verifiedSigner = canned?.verifiedSigner(matching: pin)
     }
 
     /// Everything still matches.
@@ -364,7 +414,7 @@ extension PantryStore {
         let canned = CannedJar(record: record, signature: signature)
         let signed = try canned.decodedRecord()
         let current = try canRecord(db, jarId: signed.jarId, now: signed.cannedAt)
-        guard canned.isSigned, try current.canonicalData() == record else { throw CanningError.changedWhileSigning }
+        guard canned.signatureVersion == 2, canned.isSigned, try current.canonicalData() == record else { throw CanningError.changedWhileSigning }
 
         try cans.write(canned, for: signed.jarId)
         do {
@@ -413,6 +463,7 @@ extension PantryStore {
         for item in current where !recorded.contains(item.id) {
             problems.append(.pageAdded(item.title.isEmpty ? (item.url ?? "Untitled") : item.title))
         }
-        return CanCheck(canned: canned, record: record, problems: problems)
+        return CanCheck(canned: canned, record: record, problems: problems,
+                        pin: pin)
     }
 }

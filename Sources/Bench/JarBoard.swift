@@ -888,8 +888,9 @@ enum CanText {
     }
 
     /// Who signed the record.
-    static func signer(_ kind: CanSignerKind) -> String {
+    static func signer(_ kind: CanSignerKind?) -> String {
         switch kind {
+        case nil: "Signing origin not verified"
         case .secureEnclave: "This Mac’s Secure Enclave"
         case .keychain: "A key in this Mac’s Keychain"
         case .test: "A test key"
