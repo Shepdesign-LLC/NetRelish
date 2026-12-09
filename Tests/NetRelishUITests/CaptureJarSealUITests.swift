@@ -84,31 +84,89 @@ final class CaptureJarSealUITests: XCTestCase {
         let app = launch()
         openFixturePage(in: app)
 
+        // Meridian starts empty, so its count going to one tab can only be this move.
+        let meridian = jarTile(in: app, named: Self.targetJar)
+        XCTAssertTrue(spokenValue(of: meridian).contains("0 tabs"),
+                      "\(Self.targetJar) didn't start empty, so its count can't show the move: \(spokenValue(of: meridian))")
+
         let tabMenu = app.menuBars.menuBarItems["Tab"]
         XCTAssertTrue(tabMenu.waitForExistence(timeout: Self.timeout), "There's no Tab menu")
         tabMenu.click()
         let move = tabMenu.menuItems["Move Tab to Jar"]
         XCTAssertTrue(move.waitForExistence(timeout: Self.timeout), "The Tab menu has no Move Tab to Jar")
+        XCTAssertTrue(move.isEnabled, "Move Tab to Jar is disabled: the app has no page in front")
         move.click()
         let target = move.menuItems[Self.targetJar]
         XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "Move Tab to Jar doesn't list Meridian")
         target.click()
 
-        // The tab left Juniper Bakery's strip; Meridian's has it.
+        // Checkpoint: Meridian's own count says the tab arrived. The move is written inside the
+        // menu's action, so this passes as soon as the click has run it; it does not show the
+        // menus have closed, since the count and the menus change in the same call. On CI the
+        // click has twice run nothing at all (#118 and #130: the app did as little after it as
+        // after a click that opens a submenu), and the test then failed one step later as a
+        // missing chip. If that happens again it fails here, saying what the app looked like.
+        guard moved(in: app, by: "Tab › Move Tab to Jar › \(Self.targetJar)", menu: move, item: target) else { return }
+
+        // ⌘4 (Jars › Meridian) brings Meridian to the Bench: its strip, then the tab in it.
         app.typeKey(Self.targetJarKey, modifierFlags: .command)
+        let meridianStrip = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "\(Self.targetJar) tabs")).firstMatch
+        if !meridianStrip.waitForExistence(timeout: Self.timeout) {
+            let firstStrip = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "\(Self.firstJar) tabs")).firstMatch
+            XCTFail("""
+                ⌘\(Self.targetJarKey) didn't bring \(Self.targetJar) to the Bench. The move itself had \
+                happened: \(Self.targetJar) says \(spokenValue(of: meridian)).
+                \(Self.firstJar)'s strip still in front: \(firstStrip.exists)
+                tree as XCUITest sees it:
+                \(app.debugDescription)
+                """)
+            return
+        }
         XCTAssertTrue(chip(in: app, jar: Self.targetJar).waitForExistence(timeout: Self.timeout),
-                      "The tab isn't in Meridian's tabs after Move Tab to Jar")
+                      "\(Self.targetJar)'s strip is in front but doesn't have the tab after Move Tab to Jar")
         // It changed jars, so it loads again in Meridian's own profile (non-negotiable 6).
         waitForPage(in: app)
 
         sealAndCheck(in: app, jar: Self.targetJar)
     }
 
+    // MARK: Experiments — TEMPORARY. Each always fails, to report what it saw; none merges.
+
+    /// How long a menu is held open in the experiments: past two sweeps, whatever their phase.
+    /// `Workbench.runSweep` sweeps about every 5 seconds; each sweep writes the tab in front
+    /// (`touchActiveTab`) and reloads `tabs`, which the Tab menu reads through `pageInFront`, so
+    /// the menu bar is rebuilt that often, open menu or not. Whether that closes an open menu
+    /// is the question.
+    static let holdPastASweep: TimeInterval = 11
+
+    /// EXPERIMENT: Tab › Move Tab to Jar held open, with the sweep running.
+    @MainActor
+    func testExperimentMoveSubmenuHeldOpenPastASweep() throws {
+        menuHoldExperiment(holdingSubmenu: true)
+    }
+
+    /// EXPERIMENT, the causal control: the same hold with the sweep switched off
+    /// (`UITestFixture.noSweep`). If the submenu closes above and stays open here, the sweep
+    /// closes it.
+    @MainActor
+    func testExperimentMoveSubmenuHeldOpenWithoutTheSweep() throws {
+        menuHoldExperiment(holdingSubmenu: true, launchArguments: ["-NRUITestNoSweep", "YES"])
+    }
+
+    /// EXPERIMENT, the top-level control: the Tab menu itself held open, with the sweep running.
+    /// Its timeline is the result; the click after it is the real test's route.
+    @MainActor
+    func testExperimentTabMenuHeldOpenPastASweep() throws {
+        menuHoldExperiment(holdingSubmenu: false)
+    }
+
     // MARK: Steps
 
     /// A fresh launch of the fixture, with its window up and its jars on the Shelf.
     @MainActor
-    private func launch() -> XCUIApplication {
+    private func launch(_ extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         // Every argument is a "-key value" pair, so none is left standing alone: AppKit takes a
         // lone argument for a file to open, and a launch that opens a file opens no window. The
@@ -118,7 +176,7 @@ final class CaptureJarSealUITests: XCTestCase {
             "-NRUITestFixture", "YES",
             "-ApplePersistenceIgnoreState", "YES",   // no windows restored from a last run
             "-panel.visible", "NO",                  // the Panel closed, whatever this Mac remembers
-        ]
+        ] + extraArguments
         app.launch()
         // The app is brought to the front explicitly: a window that exists but belongs to an
         // inactive app is not always in the accessibility tree on a headless CI Mac.
@@ -201,6 +259,98 @@ final class CaptureJarSealUITests: XCTestCase {
                       "Sealed doesn't say the page is in \(jar): \(spokenValue(of: sealed))")
     }
 
+    /// Waits for Meridian's count to say the tab arrived after `step`, a menu click that should
+    /// have moved it. If it never does, fails saying where the tab is and whether the menu is
+    /// still on screen, with the whole tree, and returns false.
+    @MainActor
+    private func moved(in app: XCUIApplication, by step: String, menu: XCUIElement, item: XCUIElement) -> Bool {
+        let meridian = jarTile(in: app, named: Self.targetJar)
+        if waitForValue(of: meridian, toContain: "1 tab") { return true }
+        // `exists` first: reading any other attribute of an element that has gone fails the
+        // test there, before this message is recorded. Not `isHittable`: XCTest can fail the test
+        // inside it even for an element that exists. A closed menu's items stay in the tree with
+        // no size, so the frame says whether the menu is still on screen.
+        let menuState = menu.exists ? "enabled \(menu.isEnabled), frame \(menu.frame)" : "gone from the tree"
+        let itemState = item.exists ? "frame \(item.frame)" : "gone from the tree"
+        XCTFail("""
+            \(step) didn't move the tab: \(Self.targetJar) says \(spokenValue(of: meridian)).
+            \(Self.firstJar) says \(spokenValue(of: jarTile(in: app, named: Self.firstJar))); \
+            the tab still in its strip: \(chip(in: app, jar: Self.firstJar).exists)
+            Move Tab to Jar: \(menuState); \(Self.targetJar) in it: \(itemState)
+            tree as XCUITest sees it:
+            \(app.debugDescription)
+            """)
+        return false
+    }
+
+    /// The experiments' one route: the real test's menu steps, with Tab, or Tab › Move Tab to
+    /// Jar, held open for `holdPastASweep` while its item's frame is watched; then the click on
+    /// Meridian. The hold is not a wait for anything: it is the thing under test, a person
+    /// reading the menu before choosing. Ends in a failure that reports what it saw, whatever
+    /// it saw.
+    @MainActor
+    private func menuHoldExperiment(holdingSubmenu: Bool, launchArguments extra: [String] = []) {
+        // A click XCUITest can't make must not end the experiment before its report.
+        continueAfterFailure = true
+        let app = launch(extra)
+        openFixturePage(in: app)
+        let meridian = jarTile(in: app, named: Self.targetJar)
+
+        let tabMenu = app.menuBars.menuBarItems["Tab"]
+        XCTAssertTrue(tabMenu.waitForExistence(timeout: Self.timeout), "There's no Tab menu")
+        tabMenu.click()
+        let move = tabMenu.menuItems["Move Tab to Jar"]
+        XCTAssertTrue(move.waitForExistence(timeout: Self.timeout), "The Tab menu has no Move Tab to Jar")
+        let target = move.menuItems[Self.targetJar]
+        let timeline: [String]
+        if holdingSubmenu {
+            move.click()
+            XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "Move Tab to Jar doesn't list Meridian")
+            timeline = watch(target, for: Self.holdPastASweep)
+        } else {
+            timeline = watch(move, for: Self.holdPastASweep)
+            move.click()
+            XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "Move Tab to Jar doesn't list Meridian")
+        }
+        target.click()
+
+        let didMove = waitForValue(of: meridian, toContain: "1 tab")
+        XCTFail("""
+            EXPERIMENT, reporting (it always fails). The result is the timeline: whether the held \
+            menu closed, and when. The click after it comes second, because XCUITest opens a closed \
+            submenu again before it clicks (its log then hovers Move Tab to Jar first).
+            Held open: \(holdingSubmenu ? "Tab › Move Tab to Jar" : "Tab"), for \(Self.holdPastASweep) s. \
+            Launch arguments added: \(extra.isEmpty ? "none" : extra.joined(separator: " ")).
+            Timeline of \(holdingSubmenu ? "the Meridian item" : "the Move Tab to Jar item"):
+            \(timeline.joined(separator: "\n"))
+            The click after the hold moved the tab: \(didMove). \(Self.targetJar) says \(spokenValue(of: meridian)).
+            """)
+    }
+
+    /// Reads `element`'s frame about every half second for `duration` and notes each change,
+    /// timed from the start. A closed menu's items stay in the tree with no size.
+    @MainActor
+    private func watch(_ element: XCUIElement, for duration: TimeInterval) -> [String] {
+        let start = Date()
+        var lines: [String] = []
+        var last = ""
+        while Date().timeIntervalSince(start) < duration {
+            let state: String
+            if !element.exists {
+                state = "gone from the tree"
+            } else {
+                let frame = element.frame
+                state = frame.size.width > 0 && frame.size.height > 0 ? "open at \(frame)" : "closed (no size)"
+            }
+            if state != last {
+                lines.append(String(format: "+%.1f s: ", Date().timeIntervalSince(start)) + state)
+                last = state
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return lines
+    }
+
     // MARK: Finding things
 
     /// An element by its identifier and the name VoiceOver reads.
@@ -239,5 +389,21 @@ final class CaptureJarSealUITests: XCTestCase {
     @MainActor
     private func spokenValue(of element: XCUIElement) -> String {
         element.value as? String ?? ""
+    }
+
+    /// A jar's tile on the Shelf, by the name VoiceOver reads. The same as RearrangingUITests':
+    /// each UI test file carries its own steps so one can't break the other.
+    @MainActor
+    private func jarTile(in app: XCUIApplication, named jar: String) -> XCUIElement {
+        let shelf = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Shelf")).firstMatch
+        return shelf.descendants(matching: .any).matching(NSPredicate(format: "label == %@", jar)).firstMatch
+    }
+
+    /// Waits for a value to settle, since a move is written and then read back by the Shelf.
+    @MainActor
+    private func waitForValue(of element: XCUIElement, toContain text: String) -> Bool {
+        let matches = NSPredicate(format: "value CONTAINS %@", text)
+        let settled = XCTNSPredicateExpectation(predicate: matches, object: element)
+        return XCTWaiter().wait(for: [settled], timeout: Self.timeout) == .completed
     }
 }
