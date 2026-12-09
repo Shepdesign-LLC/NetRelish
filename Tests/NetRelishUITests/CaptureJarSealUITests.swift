@@ -132,41 +132,11 @@ final class CaptureJarSealUITests: XCTestCase {
         sealAndCheck(in: app, jar: Self.targetJar)
     }
 
-    // MARK: Experiments — TEMPORARY. Each always fails, to report what it saw; none merges.
-
-    /// How long a menu is held open in the experiments: past two sweeps, whatever their phase.
-    /// `Workbench.runSweep` sweeps about every 5 seconds; each sweep writes the tab in front
-    /// (`touchActiveTab`) and reloads `tabs`, which the Tab menu reads through `pageInFront`, so
-    /// the menu bar is rebuilt that often, open menu or not. Whether that closes an open menu
-    /// is the question.
-    static let holdPastASweep: TimeInterval = 11
-
-    /// EXPERIMENT: Tab › Move Tab to Jar held open, with the sweep running.
-    @MainActor
-    func testExperimentMoveSubmenuHeldOpenPastASweep() throws {
-        menuHoldExperiment(holdingSubmenu: true)
-    }
-
-    /// EXPERIMENT, the causal control: the same hold with the sweep switched off
-    /// (`UITestFixture.noSweep`). If the submenu closes above and stays open here, the sweep
-    /// closes it.
-    @MainActor
-    func testExperimentMoveSubmenuHeldOpenWithoutTheSweep() throws {
-        menuHoldExperiment(holdingSubmenu: true, launchArguments: ["-NRUITestNoSweep", "YES"])
-    }
-
-    /// EXPERIMENT, the top-level control: the Tab menu itself held open, with the sweep running.
-    /// Its timeline is the result; the click after it is the real test's route.
-    @MainActor
-    func testExperimentTabMenuHeldOpenPastASweep() throws {
-        menuHoldExperiment(holdingSubmenu: false)
-    }
-
     // MARK: Steps
 
     /// A fresh launch of the fixture, with its window up and its jars on the Shelf.
     @MainActor
-    private func launch(_ extraArguments: [String] = []) -> XCUIApplication {
+    private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         // Every argument is a "-key value" pair, so none is left standing alone: AppKit takes a
         // lone argument for a file to open, and a launch that opens a file opens no window. The
@@ -176,7 +146,7 @@ final class CaptureJarSealUITests: XCTestCase {
             "-NRUITestFixture", "YES",
             "-ApplePersistenceIgnoreState", "YES",   // no windows restored from a last run
             "-panel.visible", "NO",                  // the Panel closed, whatever this Mac remembers
-        ] + extraArguments
+        ]
         app.launch()
         // The app is brought to the front explicitly: a window that exists but belongs to an
         // inactive app is not always in the accessibility tree on a headless CI Mac.
@@ -281,74 +251,6 @@ final class CaptureJarSealUITests: XCTestCase {
             \(app.debugDescription)
             """)
         return false
-    }
-
-    /// The experiments' one route: the real test's menu steps, with Tab, or Tab › Move Tab to
-    /// Jar, held open for `holdPastASweep` while its item's frame is watched; then the click on
-    /// Meridian. The hold is not a wait for anything: it is the thing under test, a person
-    /// reading the menu before choosing. Ends in a failure that reports what it saw, whatever
-    /// it saw.
-    @MainActor
-    private func menuHoldExperiment(holdingSubmenu: Bool, launchArguments extra: [String] = []) {
-        // A click XCUITest can't make must not end the experiment before its report.
-        continueAfterFailure = true
-        let app = launch(extra)
-        openFixturePage(in: app)
-        let meridian = jarTile(in: app, named: Self.targetJar)
-
-        let tabMenu = app.menuBars.menuBarItems["Tab"]
-        XCTAssertTrue(tabMenu.waitForExistence(timeout: Self.timeout), "There's no Tab menu")
-        tabMenu.click()
-        let move = tabMenu.menuItems["Move Tab to Jar"]
-        XCTAssertTrue(move.waitForExistence(timeout: Self.timeout), "The Tab menu has no Move Tab to Jar")
-        let target = move.menuItems[Self.targetJar]
-        let timeline: [String]
-        if holdingSubmenu {
-            move.click()
-            XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "Move Tab to Jar doesn't list Meridian")
-            timeline = watch(target, for: Self.holdPastASweep)
-        } else {
-            timeline = watch(move, for: Self.holdPastASweep)
-            move.click()
-            XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "Move Tab to Jar doesn't list Meridian")
-        }
-        target.click()
-
-        let didMove = waitForValue(of: meridian, toContain: "1 tab")
-        XCTFail("""
-            EXPERIMENT, reporting (it always fails). The result is the timeline: whether the held \
-            menu closed, and when. The click after it comes second, because XCUITest opens a closed \
-            submenu again before it clicks (its log then hovers Move Tab to Jar first).
-            Held open: \(holdingSubmenu ? "Tab › Move Tab to Jar" : "Tab"), for \(Self.holdPastASweep) s. \
-            Launch arguments added: \(extra.isEmpty ? "none" : extra.joined(separator: " ")).
-            Timeline of \(holdingSubmenu ? "the Meridian item" : "the Move Tab to Jar item"):
-            \(timeline.joined(separator: "\n"))
-            The click after the hold moved the tab: \(didMove). \(Self.targetJar) says \(spokenValue(of: meridian)).
-            """)
-    }
-
-    /// Reads `element`'s frame about every half second for `duration` and notes each change,
-    /// timed from the start. A closed menu's items stay in the tree with no size.
-    @MainActor
-    private func watch(_ element: XCUIElement, for duration: TimeInterval) -> [String] {
-        let start = Date()
-        var lines: [String] = []
-        var last = ""
-        while Date().timeIntervalSince(start) < duration {
-            let state: String
-            if !element.exists {
-                state = "gone from the tree"
-            } else {
-                let frame = element.frame
-                state = frame.size.width > 0 && frame.size.height > 0 ? "open at \(frame)" : "closed (no size)"
-            }
-            if state != last {
-                lines.append(String(format: "+%.1f s: ", Date().timeIntervalSince(start)) + state)
-                last = state
-            }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
-        return lines
     }
 
     // MARK: Finding things
