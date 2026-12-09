@@ -1,0 +1,47 @@
+name: Something's broken
+description: NetRelish or a Zest tool did something it shouldn't, or didn't do something it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use made-up client names and addresses (`juniperbakery.example`). This is public.
+        Security problems go privately through SECURITY.md, not here.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: NetRelish › About NetRelish.
+      placeholder: 0.7.0 (preview)
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: macOS 27.1
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The steps, in order, so we can do the same.
+      placeholder: |
+        1. Opened a page in the Meridian jar
+        2. Chose Tab › Move Tab to Jar › Juniper Bakery
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: A screenshot or a short screen recording helps most.
+    validations:
+      required: true

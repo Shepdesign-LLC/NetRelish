@@ -1,0 +1,54 @@
+title: "Idea: "
+labels: ["idea"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. The ones with the most votes and the best reasons go on the roadmap.
+        Use made-up client names (`juniperbakery.example`), never real ones: this board is public.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where in NetRelish?
+      options:
+        - Jars and the Shelf
+        - Tabs and the Bench
+        - Brine
+        - Seal, saved copies and proof
+        - Notes
+        - Recipes and Shortcuts
+        - Zest
+        - Search and Ask the Pantry
+        - Something new
+    validations:
+      required: true
+  - type: textarea
+    id: moment
+    attributes:
+      label: The moment
+      description: What were you doing when you wanted it?
+      placeholder: I had nine client sites open and couldn't tell which tab was staging.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What would NetRelish do? One or two sentences is plenty. Sketches and screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: How you'd know it works
+      description: What you'd see or be able to do afterwards.
+    validations:
+      required: true
+  - type: checkboxes
+    id: promises
+    attributes:
+      label: The promises
+      description: Every idea is checked against these. An idea that breaks one won't ship.
+      options:
+        - label: It keeps browsing on the Mac (no accounts, analytics or sync), keeps each jar's logins in that jar, and needs no agent reading live pages.
+          required: true
