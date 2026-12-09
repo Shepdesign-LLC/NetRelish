@@ -30,15 +30,19 @@ struct MacCanSigner: CanSigner {
         context.localizedReason = Self.reason
         if SecureEnclave.isAvailable, let key = try? enclaveKey(context) {
             // Signing with this key is what asks for Touch ID; a Cancel there stops canning.
-            let signature = try key.signature(for: record)
+            let publicKey = key.publicKey.x963Representation
+            let data = try CanSignature.signingData(record: record, publicKey: publicKey, signer: .secureEnclave)
+            let signature = try key.signature(for: data)
             return CanSignature(signature: signature.derRepresentation,
-                                publicKey: key.publicKey.x963Representation, signer: .secureEnclave)
+                                publicKey: publicKey, signer: .secureEnclave)
         }
         // No Secure Enclave key: the Mac asks first, then the Keychain key signs.
         _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: Self.reason)
         let key = try keychainKey()
-        return CanSignature(signature: try key.signature(for: record).derRepresentation,
-                            publicKey: key.publicKey.x963Representation, signer: .keychain)
+        let publicKey = key.publicKey.x963Representation
+        let data = try CanSignature.signingData(record: record, publicKey: publicKey, signer: .keychain)
+        return CanSignature(signature: try key.signature(for: data).derRepresentation,
+                            publicKey: publicKey, signer: .keychain)
     }
 
     /// This Mac's Secure Enclave key, made the first time. Making it or reading it back

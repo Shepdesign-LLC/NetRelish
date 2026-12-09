@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 import Testing
@@ -540,6 +541,9 @@ private func freshStore() throws -> PantryStore { try PantryStore(inMemory: ()) 
         #expect(record.pages.map(\.id) == [first.id, second.id])
         #expect(record.pages.first?.fingerprint == Provenance.fingerprint(of: Data("ARCHIVE invoice".utf8)))
         #expect(canned.isSigned)
+        #expect(canned.signatureVersion == 2)
+        #expect(canned.pin.signer == .test)
+        #expect(canned.pin.signatureVersion == 2)
         #expect(pins.pin(for: "read-later") == canned.pin)
         #expect(store.isCanned("read-later"))
         #expect(!store.isCanned("reference"))
@@ -547,6 +551,7 @@ private func freshStore() throws -> PantryStore { try PantryStore(inMemory: ()) 
 
         let checked = try #require(try check(store, pins))
         #expect(checked.isIntact)
+        #expect(checked.verifiedSigner == .test)
         #expect(checked.record == record)
         #expect(try check(store, pins, jarId: "reference") == nil, "a jar never canned isn't checked")
     }
@@ -632,6 +637,106 @@ private func freshStore() throws -> PantryStore { try PantryStore(inMemory: ()) 
         try FileManager.default.removeItem(at: file)
         #expect(!store.isCanned("read-later"))
         #expect(try check(store, pins)?.problems == [.recordMissing])
+    }
+
+    @Test("Relabeling Keychain signing as Secure Enclave signing invalidates both signature and pin")
+    func signerTampering() throws {
+        let store = try freshStore()
+        _ = try seal(store, "invoice")
+        let record = try store.read { db in try store.canRecord(db, jarId: "read-later").canonicalData() }
+        let key = P256.Signing.PrivateKey()
+        let publicKey = key.publicKey.x963Representation
+        let data = try CanSignature.signingData(record: record, publicKey: publicKey, signer: .keychain)
+        let signature = CanSignature(signature: try key.signature(for: data).derRepresentation,
+                                     publicKey: publicKey, signer: .keychain)
+        let pins = MemoryCanPins()
+        let canned = try store.write { db in try store.can(db, record: record, signature: signature, pins: pins) }
+        #expect(try check(store, pins)?.verifiedSigner == .keychain)
+
+        let forged = CannedJar(record: record, signature: CanSignature(signature: canned.signature,
+                                                                      publicKey: publicKey, signer: .secureEnclave))
+        #expect(!forged.isSigned)
+        #expect(forged.pin != canned.pin)
+        #expect(forged.verifiedSigner(matching: canned.pin) == nil)
+        let file = try #require(store.cans.location(of: "read-later"))
+        try unlock(file)
+        try JSONEncoder().encode(forged).write(to: file)
+        let checked = try #require(try check(store, pins))
+        #expect(checked.problems == [.signatureInvalid, .pinMismatch])
+        #expect(checked.verifiedSigner == nil)
+    }
+
+    @Test("Signing origin needs the trusted pin, not just a valid self-signed claim", arguments: [CanSignerKind.secureEnclave, .keychain, .test])
+    func originNeedsPin(_ kind: CanSignerKind) throws {
+        let record = Data("record".utf8)
+        let key = P256.Signing.PrivateKey()
+        let publicKey = key.publicKey.x963Representation
+        let data = try CanSignature.signingData(record: record, publicKey: publicKey, signer: kind)
+        let canned = CannedJar(record: record, signature: CanSignature(signature: try key.signature(for: data).derRepresentation,
+                                                                       publicKey: publicKey, signer: kind))
+        #expect(canned.isSigned)
+        #expect(canned.verifiedSigner(matching: canned.pin) == kind)
+        #expect(canned.verifiedSigner(matching: nil) == nil)
+        let oldPin = CanPin(fingerprint: canned.fingerprint, publicKey: publicKey)
+        #expect(canned.verifiedSigner(matching: oldPin) == nil)
+        let wrongKey = CanPin(fingerprint: canned.fingerprint, publicKey: P256.Signing.PrivateKey().publicKey.x963Representation,
+                              signer: kind, signatureVersion: 2)
+        #expect(canned.verifiedSigner(matching: wrongKey) == nil)
+        let wrongOrigin = CanPin(fingerprint: canned.fingerprint, publicKey: publicKey,
+                                 signer: kind == .keychain ? .secureEnclave : .keychain, signatureVersion: 2)
+        #expect(canned.verifiedSigner(matching: wrongOrigin) == nil)
+        let wrongRecord = CanPin(fingerprint: "changed", publicKey: publicKey, signer: kind, signatureVersion: 2)
+        #expect(canned.verifiedSigner(matching: wrongRecord) == nil)
+        let decoded = try JSONDecoder().decode(CannedJar.self, from: JSONEncoder().encode(canned))
+        #expect(decoded == canned)
+        #expect(decoded.verifiedSigner(matching: canned.pin) == kind)
+
+        // Removing or changing the format marker must not downgrade the new signature.
+        var envelope = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(canned)) as? [String: Any])
+        envelope.removeValue(forKey: "signatureVersion")
+        let downgraded = try JSONDecoder().decode(CannedJar.self, from: JSONSerialization.data(withJSONObject: envelope))
+        #expect(!downgraded.isSigned)
+        #expect(downgraded.verifiedSigner(matching: canned.pin) == nil)
+        envelope["signatureVersion"] = 99
+        let unknown = try JSONDecoder().decode(CannedJar.self, from: JSONSerialization.data(withJSONObject: envelope))
+        #expect(!unknown.isSigned)
+        #expect(unknown.verifiedSigner(matching: canned.pin) == nil)
+    }
+
+    @Test("Legacy records and pins still verify contents but never authenticate a signing origin")
+    func legacyOriginIsUnverified() throws {
+        let store = try freshStore()
+        _ = try seal(store, "invoice")
+        let record = try store.read { db in try store.canRecord(db, jarId: "read-later").canonicalData() }
+        let key = P256.Signing.PrivateKey()
+        let publicKey = key.publicKey.x963Representation
+        let signature = try key.signature(for: record).derRepresentation
+        // These JSON objects have exactly the pre-fix shape: no version or pinned signer.
+        let envelope: [String: Any] = ["record": record.base64EncodedString(), "signature": signature.base64EncodedString(),
+                                       "publicKey": publicKey.base64EncodedString(), "signer": "secureEnclave"]
+        let oldPin: [String: Any] = ["fingerprint": Provenance.fingerprint(of: record), "publicKey": publicKey.base64EncodedString()]
+        let pin = try JSONDecoder().decode(CanPin.self, from: JSONSerialization.data(withJSONObject: oldPin))
+        let canned = try JSONDecoder().decode(CannedJar.self, from: JSONSerialization.data(withJSONObject: envelope))
+        #expect(canned.signatureVersion == nil)
+        #expect(canned.isSigned)
+        #expect(canned.pin == pin)
+        #expect(canned.verifiedSigner(matching: pin) == nil)
+        let legacySignature = CanSignature(signature: signature, publicKey: publicKey, signer: .secureEnclave, signatureVersion: nil)
+        #expect(throws: PantryStore.CanningError.changedWhileSigning) {
+            try store.write { db in try store.can(db, record: record, signature: legacySignature, pins: MemoryCanPins()) }
+        }
+        #expect(!store.isCanned("read-later"))
+        try store.cans.write(canned, for: "read-later")
+        let checked = try #require(try store.read { db in try store.checkCan(db, jarId: "read-later", pin: pin) })
+        #expect(checked.isIntact)
+        #expect(checked.verifiedSigner == nil)
+
+        // An existing raw-record signature cannot be presented as an authenticated envelope.
+        var promoted = envelope
+        promoted["signatureVersion"] = 2
+        let forged = try JSONDecoder().decode(CannedJar.self, from: JSONSerialization.data(withJSONObject: promoted))
+        #expect(!forged.isSigned)
+        #expect(forged.verifiedSigner(matching: pin) == nil)
     }
 
     @Test("Canning needs something sealed, every copy matching, and the jar unchanged while it's signed")

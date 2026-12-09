@@ -804,7 +804,7 @@ private struct PanelCanSection: View {
                 PanelRow("Pages", "\(record.pages.count)")
             }
             if let canned = check?.canned {
-                PanelRow("Signed by", CanText.signer(canned.signer))
+                PanelRow("Signed by", CanText.signer(check?.verifiedSigner))
                 PanelRow("Fingerprint", PanelText.shortFingerprint(canned.fingerprint))
             }
             if let check {
