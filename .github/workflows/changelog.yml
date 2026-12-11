@@ -1,7 +1,7 @@
 name: Changelog
 
 on:
-  pull_request:
+  pull_request_target:
     branches: [main]
     types: [closed]
 
@@ -13,6 +13,8 @@ concurrency:
 
 jobs:
   update:
+    # This job only reads PR metadata and the trusted main checkout; it never
+    # checks out or runs code from the contributor's branch.
     if: >-
       github.event.pull_request.merged == true &&
       !startsWith(github.event.pull_request.head.ref, 'bot/changelog/pr-')
