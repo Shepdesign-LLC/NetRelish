@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import NetRelish
 @testable import Pantry
@@ -53,6 +54,20 @@ import Testing
         let howTo = try String(contentsOf: folder.appendingPathComponent(ProofText.howToCheckFile), encoding: .utf8)
         #expect(howTo.contains(provenance.fingerprint))
         #expect(howTo.contains("shasum -a 256 \"Saved copy.webarchive\""))
+    }
+
+    @Test("Uncanned proof export reads fresh metadata and refuses a page unsealed since the Panel opened")
+    func freshExportItem() async throws {
+        let bench = Workbench(store: try PantryStore())
+        let page = try await sealedPage(bench)
+        try bench.store.write { db in
+            var changed = try #require(try Item.fetchOne(db, key: page.id))
+            changed.title = "Current title"
+            try changed.update(db)
+        }
+        #expect(try bench.proofItemForExport(page).title == "Current title")
+        _ = try bench.store.write { db in try bench.store.unseal(db, itemId: page.id) }
+        #expect(throws: Workbench.ProofError.notSealed) { try bench.proofItemForExport(page) }
     }
 
     @Test("The proof's words: a safe name, the fingerprint in eights, the time with its zone")

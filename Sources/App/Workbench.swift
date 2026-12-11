@@ -479,6 +479,27 @@ final class Workbench {
         (try? store.read { db in try Item.fetchOne(db, key: item.id) })?.provenance
     }
 
+    enum ProofError: Error, Equatable {
+        case notSealed
+        case jarChanged
+    }
+
+    /// Never export a cached Panel item or rely on a cached can check. The save panel can
+    /// stay open while the database changes; check again after it closes, before writing.
+    func proofItemForExport(_ item: Item) throws -> Item {
+        try store.read { db in
+            guard let current = try Item.fetchOne(db, key: item.id), current.state == .sealed else {
+                throw ProofError.notSealed
+            }
+            if let jarId = current.jarId,
+               let check = try store.checkCan(db, jarId: jarId, pin: canPins.pin(for: jarId)),
+               !check.isIntact {
+                throw ProofError.jarChanged
+            }
+            return current
+        }
+    }
+
     /// Asks where to save the proof of a sealed page, then saves it there: a one-page PDF,
     /// the saved copy itself and the timestamp token (ADR 0022).
     func exportProof(_ item: Item) {
@@ -488,17 +509,22 @@ final class Workbench {
         guard current?.state == .sealed else { report(Self.notProofLine); return }
         pro.settle()   // a year that ran out since launch locks here, without a call
         guard pro.isUnlocked else { showingPro = true; return }
-        guard let provenance = provenance(of: item), let path = item.snapshotPath else {
+        guard let current, current.provenance != nil, current.snapshotPath != nil else {
             report("This page’s fingerprint isn’t ready yet")
             return
         }
         let panel = NSSavePanel()
         panel.title = "Export Proof"
         panel.prompt = "Export"
-        panel.nameFieldStringValue = ProofText.exportName(item)
+        panel.nameFieldStringValue = ProofText.exportName(current)
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let target = panel.url else { return }
         do {
+            let item = try proofItemForExport(current)
+            guard let provenance = item.provenance, let path = item.snapshotPath else {
+                report("This page’s fingerprint isn’t ready yet")
+                return
+            }
             let archive = try store.snapshots.read(path)
             guard Provenance.fingerprint(of: archive) == provenance.fingerprint else {
                 // Never expected: the saved copy is frozen. Say so rather than export a proof

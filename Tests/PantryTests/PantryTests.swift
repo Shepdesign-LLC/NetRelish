@@ -593,6 +593,74 @@ private func freshStore() throws -> PantryStore { try PantryStore(inMemory: ()) 
         #expect(try check(store, pins)?.problems == [.pageChanged("Invoice")])
     }
 
+    @Test("Changing signed page metadata breaks the seal without changing the archive or signature",
+          arguments: ["title", "url", "clearURL", "emptyURL", "sealedAt"])
+    func metadataChanged(_ field: String) async throws {
+        let store = try freshStore()
+        let page = try seal(store, "invoice")
+        let (canned, pins) = try await canReadLater(store)
+        try store.write { db in
+            var changed = try #require(try Item.fetchOne(db, key: page.id))
+            switch field {
+            case "title": changed.title = "Forged invoice"
+            case "url": changed.url = "https://juniperbakery.example/forged"
+            case "clearURL": changed.url = nil
+            case "emptyURL": changed.url = ""
+            default: changed.sealedAt = (changed.sealedAt ?? changed.createdAt).addingTimeInterval(60)
+            }
+            try changed.update(db)
+        }
+
+        let checked = try #require(try check(store, pins))
+        #expect(!checked.isIntact)
+        #expect(checked.problems == [.pageChanged("Invoice")], "name comes from the signed record")
+        #expect(checked.canned == canned)
+        #expect(checked.canned?.isSigned == true)
+        #expect(checked.verifiedSigner == .test)
+        #expect(try store.snapshots.read(try #require(page.snapshotPath)) == Data("ARCHIVE invoice".utf8))
+    }
+
+    @Test("A signed nil URL cannot be replaced by an empty or nonempty URL", arguments: ["", "https://juniperbakery.example/"])
+    func nilURLChanged(_ url: String) async throws {
+        let store = try freshStore()
+        var page = try seal(store, "invoice")
+        page.url = nil
+        try store.write { db in try page.update(db) }
+        let (_, pins) = try await canReadLater(store)
+        #expect(try check(store, pins)?.isIntact == true)
+        page.url = url
+        try store.write { db in try page.update(db) }
+        #expect(try check(store, pins)?.problems == [.pageChanged("Invoice")])
+    }
+
+    @Test("Seal dates use the signed whole-second precision and createdAt fallback")
+    func canonicalSealDates() async throws {
+        let store = try freshStore()
+        var page = try seal(store, "invoice")
+        let wholeSecond = floor(page.createdAt.timeIntervalSince1970)
+        page.sealedAt = Date(timeIntervalSince1970: wholeSecond + 0.125)
+        try store.write { db in try page.update(db) }
+        let (_, pins) = try await canReadLater(store)
+        #expect(try check(store, pins)?.isIntact == true, "decoding the record drops fractional seconds")
+
+        page.sealedAt = Date(timeIntervalSince1970: wholeSecond + 0.875)
+        try store.write { db in try page.update(db) }
+        #expect(try check(store, pins)?.isIntact == true, "subsecond differences were never signed")
+        page.sealedAt = Date(timeIntervalSince1970: wholeSecond + 1)
+        try store.write { db in try page.update(db) }
+        #expect(try check(store, pins)?.problems == [.pageChanged("Invoice")])
+
+        let fallbackStore = try freshStore()
+        var fallback = try seal(fallbackStore, "invoice")
+        fallback.sealedAt = nil
+        try fallbackStore.write { db in try fallback.update(db) }
+        let (_, fallbackPins) = try await canReadLater(fallbackStore)
+        #expect(try check(fallbackStore, fallbackPins)?.isIntact == true)
+        fallback.sealedAt = fallback.createdAt.addingTimeInterval(60)
+        try fallbackStore.write { db in try fallback.update(db) }
+        #expect(try check(fallbackStore, fallbackPins)?.problems == [.pageChanged("Invoice")])
+    }
+
     @Test("A page gone from the jar, or slipped into it, breaks the seal")
     func pagesMissingAndAdded() async throws {
         let store = try freshStore()

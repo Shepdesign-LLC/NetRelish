@@ -547,6 +547,31 @@ private struct FixedSummarizer: Summarizer {
         #expect(line.text == "This jar’s seal is broken. “Invoice terms” has changed since it was canned.")
     }
 
+    @Test("Metadata-only tampering breaks the board claim and blocks proof export from a stale Panel",
+          arguments: ["title", "url", "sealedAt"])
+    func metadataBreaksEvidence(_ field: String) async throws {
+        let (bench, jar) = try await cannableBench()
+        let page = try #require(bench.sealedItems.first)
+        #expect(await bench.canJar(jar))
+        #expect(try bench.proofItemForExport(page).id == page.id)
+        try bench.store.write { db in
+            var changed = try #require(try Item.fetchOne(db, key: page.id))
+            switch field {
+            case "title": changed.title = "Forged invoice"
+            case "url": changed.url = "https://juniperbakery.example/forged"
+            default: changed.sealedAt = (changed.sealedAt ?? changed.createdAt).addingTimeInterval(60)
+            }
+            try changed.update(db)
+        }
+
+        #expect(bench.canChecks[jar.id]?.isIntact == true, "the cached check predates the edit")
+        #expect(throws: Workbench.ProofError.jarChanged) { try bench.proofItemForExport(page) }
+        await bench.checkCans()
+        let check = try #require(bench.canChecks[jar.id])
+        #expect(check.problems == [.pageChanged("Invoice terms")])
+        #expect(CanText.boardLine(canned: true, check: check)?.broken == true)
+    }
+
     @Test("Canning's words: the question, the board's line and who signed")
     func words() {
         let message = Workbench.canMessage(jarName: "Meridian", pages: 3, tabs: 1)
