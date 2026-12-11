@@ -12,49 +12,101 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
-    # This job only reads PR metadata and the trusted main checkout; it never
-    # checks out or runs code from the contributor's branch.
+  prepare:
     if: >-
       github.event.pull_request.merged == true &&
       !startsWith(github.event.pull_request.head.ref, 'bot/changelog/pr-')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
         with:
           ref: main
+          persist-credentials: false
 
       - name: Add the merged pull request to Unreleased
         run: python3 -I scripts/update_changelog.py "$GITHUB_EVENT_PATH" CHANGELOG.md
 
-      - name: Open or update the changelog pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: Prepare the changelog patch
+        id: diff
         run: |
-          set -euo pipefail
-          branch="bot/changelog/pr-${PR_NUMBER}"
-          if git diff --quiet -- CHANGELOG.md; then
+          git add -- CHANGELOG.md
+          if git diff --cached --quiet; then
             echo "No changelog update is needed."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          mkdir -p "$RUNNER_TEMP/changelog"
+          git diff --cached --binary -- CHANGELOG.md > "$RUNNER_TEMP/changelog/update.patch"
+          git rev-parse HEAD > "$RUNNER_TEMP/changelog/base"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
+      - if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1 (node24)
+        with:
+          name: changelog-patch
+          path: ${{ runner.temp }}/changelog
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BRANCH: bot/changelog/pr-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Apply only the changelog patch
+        run: |
+          P="$RUNNER_TEMP/changelog"
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n changelog-patch -D "$P"
+          BASE=$(cat "$P/base")
+          echo "$BASE" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::bad base '$BASE'"; exit 1; }
+          [ "$BASE" = "$(git rev-parse HEAD)" ] || { echo "::error::main moved while the changelog was prepared; rerun the workflow"; exit 1; }
+          git apply --index "$P/update.patch"
+          [ "$(git diff --cached --name-only)" = "CHANGELOG.md" ] \
+            || { echo "::error::the patch changes files other than CHANGELOG.md"; exit 1; }
+          if git diff --cached --raw --no-renames | awk '{print $2}' | grep -Eq '^(120000|160000)$'; then
+            echo "::error::the patch adds a symlink or submodule"; exit 1
+          fi
+
+      - name: Commit and push the changelog branch
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B "$branch"
-          git add -- CHANGELOG.md
           git commit -m "docs(changelog): add #${PR_NUMBER}"
-          git push --force origin "$branch"
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$AUTH"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
+            git push --force origin "HEAD:refs/heads/$BRANCH"
 
+      - name: Open or update the changelog pull request
+        run: |
           title="docs(changelog): add #${PR_NUMBER}"
           body="Adds merged PR #${PR_NUMBER} to CHANGELOG.md's Unreleased section for review."
-          existing_pr="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          existing_pr="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           if [ -n "$existing_pr" ]; then
             gh pr edit "$existing_pr" --title "$title" --body "$body"
           else
-            gh pr create --base main --head "$branch" --title "$title" --body "$body"
+            gh pr create --base main --head "$BRANCH" --title "$title" --body "$body"
           fi
+
+      - name: Start CI on the changelog branch
+        run: gh workflow run ci.yml --ref "$BRANCH" -R "$GITHUB_REPOSITORY"
