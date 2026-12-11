@@ -322,7 +322,7 @@ public enum CanProblem: Hashable, Sendable {
     case signatureInvalid
     /// The record, or the key that signed it, isn't the one pinned when the jar was canned.
     case pinMismatch
-    /// A page's saved copy has changed since canning.
+    /// A page's saved copy or signed metadata has changed since canning.
     case pageChanged(String)
     /// A page in the record is gone from the jar, or its saved copy is.
     case pageMissing(String)
@@ -458,7 +458,14 @@ extension PantryStore {
                 problems.append(.pageMissing(name))
                 continue
             }
-            if Provenance.fingerprint(of: copy) != page.fingerprint { problems.append(.pageChanged(name)) }
+            let currentPage = CanRecord.Page(id: item.id, title: item.title, url: item.url,
+                                             sealedAt: item.sealedAt ?? item.createdAt,
+                                             fingerprint: Provenance.fingerprint(of: copy))
+            // Compare exactly what was signed, including the encoder's whole-second dates.
+            // A matching saved copy alone says nothing about the database's evidence metadata.
+            if try CanRecord.encoder.encode(currentPage) != CanRecord.encoder.encode(page) {
+                problems.append(.pageChanged(name))
+            }
         }
         for item in current where !recorded.contains(item.id) {
             problems.append(.pageAdded(item.title.isEmpty ? (item.url ?? "Untitled") : item.title))
