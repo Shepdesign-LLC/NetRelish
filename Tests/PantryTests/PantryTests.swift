@@ -554,6 +554,80 @@ private func freshStore() throws -> PantryStore { try PantryStore(inMemory: ()) 
         #expect(checked.verifiedSigner == .test)
         #expect(checked.record == record)
         #expect(try check(store, pins, jarId: "reference") == nil, "a jar never canned isn't checked")
+        #expect(try store.read { db in try store.cannedJarIds(db, pins: pins) } == ["read-later"])
+        let inventory = try store.read { db in try store.checkCans(db, pins: pins) }
+        #expect(inventory.keys.sorted() == ["read-later"])
+        #expect(inventory["read-later"]?.isIntact == true)
+    }
+
+    @Test("Rekeying a canned jar cannot remove it from verification or unlock its replacement",
+          arguments: [false, true])
+    func rekeyedJar(_ removeRecord: Bool) async throws {
+        let store = try freshStore()
+        let page = try seal(store, "invoice")
+        let (_, pins) = try await canReadLater(store)
+        try store.write { db in
+            var replacement = try #require(try Jar.fetchOne(db, key: "read-later"))
+            replacement.id = "replacement"
+            try replacement.insert(db)
+            try db.execute(sql: "UPDATE items SET jarId = 'replacement' WHERE jarId = 'read-later'")
+            try db.execute(sql: "DELETE FROM jars WHERE id = 'read-later'")
+        }
+        if removeRecord {
+            let url = try #require(store.cans.location(of: "read-later"))
+            try unlock(url)
+            try FileManager.default.removeItem(at: url)
+        }
+
+        let checks = try store.read { db in try store.checkCans(db, pins: pins) }
+        let original = try #require(checks["read-later"])
+        #expect(original.problems.contains(.jarMissing))
+        #expect(original.problems.contains(removeRecord ? .recordMissing : .pageMissing("Invoice")))
+        #expect(checks["replacement"]?.problems.contains(.jarMissing) == true)
+        #expect(try store.read { db in try store.cannedJarIds(db, pins: pins) }.contains("replacement"))
+        #expect(try pins.jarIds() == ["read-later"])
+        if !removeRecord {
+            #expect(throws: PantryStore.CanningError.jarIsCanned("replacement")) {
+                try seal(store, "another", into: "replacement")
+            }
+            #expect(try store.write { db in try store.unseal(db, itemId: page.id) } == nil)
+            // Restore the original identity and relationships: the unrelated jars unlock,
+            // while the canned jar stays locked and checks intact again.
+            try store.write { db in
+                var restored = try #require(try Jar.fetchOne(db, key: "replacement"))
+                restored.id = "read-later"
+                try restored.insert(db)
+                try db.execute(sql: "UPDATE items SET jarId = 'read-later' WHERE jarId = 'replacement'")
+                try db.execute(sql: "DELETE FROM jars WHERE id = 'replacement'")
+            }
+            #expect(try store.read { db in try store.cannedJarIds(db, pins: pins) } == ["read-later"])
+            #expect(try store.read { db in try store.checkCans(db, pins: pins) }["read-later"]?.isIntact == true)
+        }
+    }
+
+    @Test("Deleted database identities are discovered from records even without pins")
+    func recordInventory() async throws {
+        let store = try freshStore()
+        _ = try seal(store, "invoice")
+        _ = try await canReadLater(store)
+        try store.write { db in try db.execute(sql: "DELETE FROM jars WHERE id = 'read-later'") }
+        let checks = try store.read { db in try store.checkCans(db, pins: MemoryCanPins()) }
+        #expect(checks["read-later"]?.problems.contains(.jarMissing) == true)
+        #expect(checks["reference"]?.isIntact == false)
+    }
+
+    @Test("A pin keeps a jar locked when its record is deleted")
+    func missingRecordStaysLocked() async throws {
+        let store = try freshStore()
+        _ = try seal(store, "invoice")
+        let (_, pins) = try await canReadLater(store)
+        let url = try #require(store.cans.location(of: "read-later"))
+        try unlock(url)
+        try FileManager.default.removeItem(at: url)
+        #expect(try store.read { db in try store.cannedJarIds(db, pins: pins) } == ["read-later"])
+        let checks = try store.read { db in try store.checkCans(db, pins: pins) }
+        #expect(checks["read-later"]?.problems == [.recordMissing])
+        #expect(checks["reference"] == nil)
     }
 
     @Test("Canning marks the record and every saved copy read-only on disk")

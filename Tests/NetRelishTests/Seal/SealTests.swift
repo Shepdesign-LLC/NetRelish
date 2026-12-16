@@ -572,6 +572,57 @@ private struct FixedSummarizer: Summarizer {
         #expect(CanText.boardLine(canned: true, check: check)?.broken == true)
     }
 
+    @Test("A fresh Workbench finds a rekeyed can, warns on its replacement and refuses changes")
+    func rekeyedAtLaunch() async throws {
+        let (bench, jar) = try await cannableBench()
+        #expect(await bench.canJar(jar))
+        try bench.store.write { db in
+            var replacement = jar
+            replacement.id = "replacement"
+            try replacement.insert(db)
+            try db.execute(sql: "UPDATE items SET jarId = ? WHERE jarId = ?", arguments: [replacement.id, jar.id])
+            try db.execute(sql: "DELETE FROM jars WHERE id = ?", arguments: [jar.id])
+        }
+        let defaults = try #require(UserDefaults(suiteName: "netrelish.tests.\(UUID().uuidString)"))
+        let reopened = Workbench(store: bench.store, defaults: defaults,
+                                 canSigner: EphemeralCanSigner(), canPins: bench.canPins)
+        let replacement = try #require(reopened.jars.first { $0.id == "replacement" })
+        #expect(reopened.isCanned(replacement.id), "locked before the asynchronous check")
+        #expect(!reopened.canBeCanned(replacement))
+        await reopened.checkCans()
+        #expect(reopened.canChecks[jar.id]?.problems.contains(.jarMissing) == true)
+        let check = try #require(reopened.canChecks[replacement.id])
+        let line = try #require(CanText.boardLine(canned: true, check: check))
+        #expect(line.broken)
+        #expect(line.text == CanText.problem(.jarMissing))
+        let page = try #require(reopened.sealedItems.first { $0.jarId == replacement.id })
+        #expect(throws: Workbench.ProofError.jarChanged) { try reopened.proofItemForExport(page) }
+        reopened.requestUnseal(page)
+        #expect(reopened.unsealRequest == nil)
+    }
+
+    private struct UnavailablePins: CanPins {
+        struct Unavailable: Error {}
+        func jarIds() throws -> Set<String> { throw Unavailable() }
+        func pin(_ pin: CanPin, for jarId: String) throws { throw Unavailable() }
+        func pin(for jarId: String) -> CanPin? { nil }
+        func unpin(_ jarId: String) throws { throw Unavailable() }
+    }
+
+    @Test("An unavailable trusted inventory is not treated as an empty one")
+    func inventoryUnavailable() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "netrelish.tests.\(UUID().uuidString)"))
+        let bench = Workbench(store: try PantryStore(), defaults: defaults,
+                              canSigner: EphemeralCanSigner(), canPins: UnavailablePins())
+        for jar in bench.jars { #expect(bench.isCanned(jar.id)) }
+        await bench.checkCans()
+        for jar in bench.jars {
+            #expect(bench.isCanned(jar.id))
+            #expect(bench.canChecks[jar.id]?.problems == [.verificationUnavailable])
+            #expect(CanText.boardLine(canned: true, check: bench.canChecks[jar.id])?.broken == true)
+        }
+    }
+
     @Test("Canning's words: the question, the board's line and who signed")
     func words() {
         let message = Workbench.canMessage(jarName: "Meridian", pages: 3, tabs: 1)
