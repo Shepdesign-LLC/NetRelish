@@ -164,7 +164,7 @@ public final class PantryStore: Sendable {
     public func sealPage(_ db: Database, url: String?, title: String, body: String?, excerpt: String?,
                          archive: Data, jarId: String, source: CaptureSource, now: Date = Date()) throws -> Item {
         // A canned jar takes nothing new, a new seal of a page it holds included (ADR 0043).
-        guard !isCanned(jarId) else { throw CanningError.jarIsCanned(jarId) }
+        try requireUncanned(db, jarId: jarId)
         var item = Item(
             body: body?.isEmpty == false ? body : nil,
             createdAt: now,
@@ -206,6 +206,7 @@ public final class PantryStore: Sendable {
     public func unseal(_ db: Database, itemId: String, now: Date = Date()) throws -> Item? {
         guard var item = try Item.fetchOne(db, key: itemId), item.state == .sealed,
               !(item.jarId.map(isCanned) ?? false) else { return nil }
+        do { try requireUncanned(db, jarId: item.jarId ?? "") } catch { return nil }
         var meta = (item.meta.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
         if let jarId = item.jarId { meta[Tab.MetaKey.originJar] = jarId }
         meta[Item.unsealedAtMetaKey] = ISO8601DateFormatter().string(from: now)

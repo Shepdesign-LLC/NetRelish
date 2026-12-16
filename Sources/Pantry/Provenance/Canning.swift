@@ -159,6 +159,8 @@ public struct CanPin: Codable, Equatable, Sendable {
 
 /// Where pins are kept. The app keeps them in the Keychain.
 public protocol CanPins: Sendable {
+    /// Enumerates trusted identities without consulting the database. Errors must not look empty.
+    func jarIds() throws -> Set<String>
     func pin(_ pin: CanPin, for jarId: String) throws
     func pin(for jarId: String) -> CanPin?
     func unpin(_ jarId: String) throws
@@ -170,6 +172,12 @@ public final class MemoryCanPins: CanPins, @unchecked Sendable {
     private var pins: [String: CanPin] = [:]
 
     public init() {}
+
+    public func jarIds() throws -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(pins.keys)
+    }
 
     public func pin(_ pin: CanPin, for jarId: String) throws {
         lock.lock()
@@ -265,6 +273,16 @@ public struct CanShelf: Sendable {
         return directory.appendingPathComponent(name, isDirectory: false)
     }
 
+    /// Discovers records independently of database rows, including unreadable records.
+    public func jarIds() throws -> Set<String> {
+        do {
+            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            return Set(files.filter { $0.pathExtension == "can" }.map { $0.deletingPathExtension().lastPathComponent })
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return [] // A fresh Pantry has no Cans directory yet.
+        }
+    }
+
     /// Whether a record is kept for the jar.
     public func contains(_ jarId: String) -> Bool {
         guard let url = location(of: jarId) else { return false }
@@ -314,6 +332,10 @@ extension SnapshotStore {
 
 /// Something about a canned jar that no longer matches its record.
 public enum CanProblem: Hashable, Sendable {
+    /// A trusted canned identity no longer has a database row.
+    case jarMissing
+    /// Identity discovery or verification failed; never treat this as an empty inventory.
+    case verificationUnavailable
     /// The record is gone, though its pin says the jar was canned.
     case recordMissing
     /// The record is there but can't be read.
@@ -373,6 +395,48 @@ extension PantryStore {
         cans.contains(jarId)
     }
 
+    /// Reconcile the database with both independent sources of canned identities. When a
+    /// trusted identity is absent, no database row can safely be assumed to be a new jar:
+    /// an attacker can change page IDs too. Keep all jars locked until it is restored.
+    public func cannedJarIds(_ db: Database, pins: any CanPins) throws -> Set<String> {
+        let current = Set(try Jar.fetchAll(db).map(\.id))
+        let known = try cans.jarIds().union(pins.jarIds())
+        return known.isSubset(of: current) ? known : known.union(current)
+    }
+
+    /// Checks all identities, even those removed or rekeyed in SQLite. Orphaned evidence is
+    /// also surfaced on every remaining board, rather than hidden under an unreachable ID.
+    public func checkCans(_ db: Database, pins: any CanPins) throws -> [String: CanCheck] {
+        let current = Set(try Jar.fetchAll(db).map(\.id))
+        let known = try cans.jarIds().union(pins.jarIds())
+        let missing = known.subtracting(current)
+        var checks: [String: CanCheck] = [:]
+        for id in current.union(known).sorted() {
+            let pin = pins.pin(for: id)
+            let checked = try checkCan(db, jarId: id, pin: pin)
+            var problems = checked?.problems ?? (known.contains(id) ? [.recordMissing] : [])
+            if !missing.isEmpty {
+                problems.removeAll { $0 == .jarMissing }
+                problems.insert(.jarMissing, at: 0)
+            }
+            if checked != nil || !problems.isEmpty {
+                checks[id] = CanCheck(canned: checked?.canned, record: checked?.record,
+                                      problems: problems, pin: pin)
+            }
+        }
+        return checks
+    }
+
+    /// Store writes also refuse a rekeyed jar, including writes from App Intents without a
+    /// Workbench. Database-only tampering cannot remove the independent record inventory.
+    func requireUncanned(_ db: Database, jarId: String) throws {
+        let known = try cans.jarIds()
+        let current = Set(try Jar.fetchAll(db).map(\.id))
+        guard !known.contains(jarId), known.isSubset(of: current) else {
+            throw CanningError.jarIsCanned(jarId)
+        }
+    }
+
     /// The pages a canned jar's record covers: every item sealed in the jar with a saved
     /// copy, in the order they were sealed.
     func canPages(_ db: Database, jarId: String) throws -> [Item] {
@@ -388,6 +452,7 @@ extension PantryStore {
     public func canRecord(_ db: Database, jarId: String, now: Date = Date()) throws -> CanRecord {
         guard let jar = try Jar.fetchOne(db, key: jarId) else { throw CanningError.noSuchJar }
         guard !isCanned(jarId) else { throw CanningError.alreadyCanned }
+        try requireUncanned(db, jarId: jarId)
         let sealed = try canPages(db, jarId: jarId)
         guard !sealed.isEmpty else { throw CanningError.nothingSealed }
         var pages: [CanRecord.Page] = []
@@ -443,6 +508,7 @@ extension PantryStore {
             return pin == nil ? nil : CanCheck(canned: nil, record: nil, problems: [.recordMissing])
         }
         var problems: [CanProblem] = []
+        if try Jar.fetchOne(db, key: jarId) == nil { problems.append(.jarMissing) }
         if !canned.isSigned { problems.append(.signatureInvalid) }
         if pin != canned.pin { problems.append(.pinMismatch) }
         guard let record = try? canned.decodedRecord() else {

@@ -1,4 +1,5 @@
 import Foundation
+import Pantry
 import Security
 import Testing
 @testable import NetRelish
@@ -62,5 +63,33 @@ import Testing
         let attrs = try store.attributes(for: nil)
         #expect(attrs[kSecAttrSynchronizable as String] as? Bool != true)
         #expect(attrs[kSecAttrService as String] as? String == store.service)
+    }
+}
+
+@Suite("Canning pin inventory", .serialized) struct CanPinInventoryTests {
+    @Test("Existing Keychain pin accounts enumerate without database-led migration")
+    func legacyAccounts() throws {
+        let keychain = CanningKeychain(service: "com.shepdesign.netrelish.canning.tests.\(UUID().uuidString)")
+        let pins = KeychainCanPins(keychain: keychain)
+        defer {
+            try? pins.unpin("old-jar")
+            try? pins.unpin("new-jar")
+            try? keychain.delete("keychain-key")
+        }
+        #expect(try pins.jarIds().isEmpty)
+        let old = CanPin(fingerprint: "legacy", publicKey: Data([1]))
+        // Write the pre-registry format directly, not through the new CanPins API.
+        try keychain.write(try JSONEncoder().encode(old), "pin:old-jar")
+        try keychain.write(Data([2]), "keychain-key")
+        #expect(try pins.jarIds() == ["old-jar"])
+        #expect(pins.pin(for: "old-jar") == old)
+        try pins.pin(old, for: "new-jar")
+        #expect(try pins.jarIds() == ["old-jar", "new-jar"])
+        // Even an unreadable pin must not make its trusted identity disappear.
+        try keychain.write(Data("unreadable".utf8), "pin:old-jar")
+        #expect(try pins.jarIds().contains("old-jar"))
+        #expect(pins.pin(for: "old-jar") == nil)
+        try pins.unpin("old-jar")
+        #expect(try pins.jarIds() == ["new-jar"])
     }
 }

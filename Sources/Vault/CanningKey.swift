@@ -79,6 +79,11 @@ struct KeychainCanPins: CanPins {
 
     let keychain: CanningKeychain
 
+    /// The existing pin items are the registry: older installs need no database-led backfill.
+    func jarIds() throws -> Set<String> {
+        Set(try keychain.accounts().filter { $0.hasPrefix("pin:") }.map { String($0.dropFirst(4)) })
+    }
+
     func pin(_ pin: CanPin, for jarId: String) throws {
         try keychain.write(try JSONEncoder().encode(pin), Self.account(for: jarId))
     }
@@ -98,6 +103,25 @@ struct KeychainCanPins: CanPins {
 /// Generic-password items under one service in the login Keychain, never synchronizable.
 struct CanningKeychain: Sendable {
     let service: String
+
+    func accounts() throws -> [String] {
+        var q = query("")
+        q.removeValue(forKey: kSecAttrAccount as String)
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitAll
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let items = out as? [[String: Any]] else {
+            throw VaultError(status: status)
+        }
+        return try items.map { item in
+            guard let account = item[kSecAttrAccount as String] as? String else {
+                throw VaultError(status: errSecDecode)
+            }
+            return account
+        }
+    }
 
     func read(_ account: String) throws -> Data? {
         var q = query(account)

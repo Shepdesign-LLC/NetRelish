@@ -877,6 +877,8 @@ enum CanText {
     /// One thing that no longer matches.
     static func problem(_ problem: CanProblem) -> String {
         switch problem {
+        case .jarMissing: "A canned jar is missing from the Pantry. Jars stay locked until it’s restored."
+        case .verificationUnavailable: "Canned jars couldn’t be checked. Jars stay locked until they can be checked."
         case .recordMissing: "Its signed record is gone."
         case .recordUnreadable: "Its signed record can’t be read."
         case .signatureInvalid: "Its record no longer matches its signature."
@@ -901,6 +903,10 @@ enum CanText {
     /// changed, or that its seal is broken and the first thing found. Nil for a jar never canned.
     static func boardLine(canned: Bool, check: CanCheck?) -> (text: String, broken: Bool)? {
         if let check, !check.isIntact {
+            // These are Pantry-wide warnings, not a claim about this board's identity.
+            if let inventory = check.problems.first(where: { $0 == .jarMissing || $0 == .verificationUnavailable }) {
+                return (problem(inventory), true)
+            }
             let first = check.problems.first.map { " " + problem($0) } ?? ""
             let more = check.problems.count > 1 ? " And \(check.problems.count - 1) more in the Panel." : ""
             return ("\(broken).\(first)\(more)", true)

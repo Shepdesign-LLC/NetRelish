@@ -491,9 +491,9 @@ final class Workbench {
             guard let current = try Item.fetchOne(db, key: item.id), current.state == .sealed else {
                 throw ProofError.notSealed
             }
-            if let jarId = current.jarId,
-               let check = try store.checkCan(db, jarId: jarId, pin: canPins.pin(for: jarId)),
-               !check.isIntact {
+            let checks = try store.checkCans(db, pins: canPins)
+            if checks.values.contains(where: { $0.problems.contains(.jarMissing) }) ||
+                current.jarId.flatMap({ checks[$0] })?.isIntact == false {
                 throw ProofError.jarChanged
             }
             return current
@@ -1925,7 +1925,7 @@ final class Workbench {
     /// Keychain. Tests hand in their own.
     let canPins: any CanPins
 
-    /// The jars that are canned, by id: read from the records kept on disk, so the views and
+    /// The jars locked by the independent record and Keychain inventories, so the views and
     /// the locks below never touch the disk to ask.
     private(set) var cannedJarIds: Set<String> = []
 
@@ -1953,8 +1953,12 @@ final class Workbench {
     }
 
     private func refreshCanned() {
-        let canned = Set(jars.map(\.id).filter { store.isCanned($0) })
-        if canned != cannedJarIds { cannedJarIds = canned }
+        do {
+            let canned = try store.read { db in try store.cannedJarIds(db, pins: canPins) }
+            if canned != cannedJarIds { cannedJarIds = canned }
+        } catch {
+            canVerificationFailed()
+        }
     }
 
     /// How many pages a canning of this jar would vouch for: those sealed in it, with a copy.
@@ -2057,18 +2061,23 @@ final class Workbench {
     func checkCans() async {
         let store = self.store
         let pins = canPins
-        let ids = jars.map(\.id)
-        let checks = await Task.detached(priority: .utility) { () -> [String: CanCheck] in
-            var found: [String: CanCheck] = [:]
-            for id in ids {
-                let pin = pins.pin(for: id)
-                if let check = try? store.read({ db in try store.checkCan(db, jarId: id, pin: pin) }) {
-                    found[id] = check
-                }
-            }
-            return found
-        }.value
-        if checks != canChecks { canChecks = checks }
+        do {
+            let checks = try await Task.detached(priority: .utility) {
+                try store.read { db in try store.checkCans(db, pins: pins) }
+            }.value
+            if checks != canChecks { canChecks = checks }
+            refreshCanned()
+        } catch {
+            canVerificationFailed()
+        }
+    }
+
+    /// A failed inventory is not proof that no jars were canned. Keep the warning visible
+    /// and the jars locked; a later successful check may clear this temporary failure.
+    private func canVerificationFailed() {
+        cannedJarIds.formUnion(jars.map(\.id))
+        let failed = CanCheck(canned: nil, record: nil, problems: [.verificationUnavailable])
+        for jar in jars { canChecks[jar.id] = failed }
     }
 
     /// The lines after Can This Jar, shown and said.
