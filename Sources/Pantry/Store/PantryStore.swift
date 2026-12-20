@@ -159,12 +159,14 @@ public final class PantryStore: Sendable {
 
     /// Seal (non-negotiable 3), in one place for ⌘S and Shortcuts: a new page Item in the jar,
     /// its `.webarchive` frozen beside it, `sealedAt` stamped, `onSeal` fired, and the jar's
-    /// default Recipe run. Nothing changes the snapshot afterwards.
+    /// default Recipe run. Nothing changes the snapshot afterwards. `pins` are the canned
+    /// jars' Keychain pins: a canned jar is refused even when its record is gone.
     @discardableResult
     public func sealPage(_ db: Database, url: String?, title: String, body: String?, excerpt: String?,
-                         archive: Data, jarId: String, source: CaptureSource, now: Date = Date()) throws -> Item {
+                         archive: Data, jarId: String, source: CaptureSource, pins: any CanPins,
+                         now: Date = Date()) throws -> Item {
         // A canned jar takes nothing new, a new seal of a page it holds included (ADR 0043).
-        try requireUncanned(db, jarId: jarId)
+        try requireUncanned(db, jarId: jarId, pins: pins)
         var item = Item(
             body: body?.isEmpty == false ? body : nil,
             createdAt: now,
@@ -201,12 +203,13 @@ public final class PantryStore: Sendable {
     /// its own date and copy (Reseal); this one is never stamped again.
     ///
     /// Reads the item fresh. Returns the unsealed item, or nil, writing nothing, when the
-    /// item is gone, isn't sealed, or is in a canned jar, which gives nothing up (ADR 0043).
+    /// item is gone, isn't sealed, or is in a canned jar, which gives nothing up (ADR 0043),
+    /// counting a jar whose record is gone but whose Keychain pin (`pins`) is there.
     @discardableResult
-    public func unseal(_ db: Database, itemId: String, now: Date = Date()) throws -> Item? {
+    public func unseal(_ db: Database, itemId: String, pins: any CanPins, now: Date = Date()) throws -> Item? {
         guard var item = try Item.fetchOne(db, key: itemId), item.state == .sealed,
               !(item.jarId.map(isCanned) ?? false) else { return nil }
-        do { try requireUncanned(db, jarId: item.jarId ?? "") } catch { return nil }
+        do { try requireUncanned(db, jarId: item.jarId ?? "", pins: pins) } catch { return nil }
         var meta = (item.meta.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
         if let jarId = item.jarId { meta[Tab.MetaKey.originJar] = jarId }
         meta[Item.unsealedAtMetaKey] = ISO8601DateFormatter().string(from: now)

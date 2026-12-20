@@ -65,9 +65,9 @@ import Testing
             changed.title = "Current title"
             try changed.update(db)
         }
-        #expect(try bench.proofItemForExport(page).title == "Current title")
-        _ = try bench.store.write { db in try bench.store.unseal(db, itemId: page.id) }
-        #expect(throws: Workbench.ProofError.notSealed) { try bench.proofItemForExport(page) }
+        #expect(try await bench.proofItemForExport(page).title == "Current title")
+        _ = try bench.store.write { db in try bench.store.unseal(db, itemId: page.id, pins: bench.canPins) }
+        await #expect(throws: Workbench.ProofError.notSealed) { try await bench.proofItemForExport(page) }
     }
 
     @Test("The proof's words: a safe name, the fingerprint in eights, the time with its zone")

@@ -98,6 +98,13 @@ final class CaptureJarSealUITests: XCTestCase {
         move.click()
         let target = move.menuItems[Self.targetJar]
         XCTAssertTrue(target.waitForExistence(timeout: Self.timeout), "Move Tab to Jar doesn't list Meridian")
+        // Point at Move Tab to Jar, then at Meridian, then click. On CI, when the click ran
+        // nothing (#140's run, Dec 16, twice), XCUITest had moved straight onto Meridian and
+        // the submenu was still on screen afterwards; in the passing run it pointed at Move Tab
+        // to Jar first. Doing that every time is what a person does: along the item, then
+        // into its submenu. Unproven until several CI runs pass in a row.
+        move.hover()
+        target.hover()
         target.click()
 
         // Checkpoint: Meridian's own count says the tab arrived. The move is written inside the
