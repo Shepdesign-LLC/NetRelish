@@ -537,6 +537,12 @@ final class Workbench {
     func writeProof(_ current: Item, to target: URL) async {
         do {
             let item = try await proofItemForExport(current)
+            // The check ran off the main thread, and the app stayed live meanwhile: the page
+            // may have been unsealed or changed since. Read it again now, with nothing able to
+            // run between this read and the write, and export only the page that was checked.
+            let latest = try store.read { db in try Item.fetchOne(db, key: item.id) }
+            guard let latest, latest.state == .sealed else { report(Self.notProofLine); return }
+            guard latest == item else { report(Self.proofChangedWhileCheckingLine); return }
             guard let provenance = item.provenance, let path = item.snapshotPath else {
                 report("This page’s fingerprint isn’t ready yet")
                 return
@@ -1788,6 +1794,7 @@ final class Workbench {
 
     /// Export Proof asked of a page that isn't sealed any more.
     static let notProofLine = "This page was unsealed, so it no longer counts as proof"
+    static let proofChangedWhileCheckingLine = "This page changed while its proof was checked. Try Export Proof again."
 
     /// The Unseal question's words: what happens, and why it matters.
     static let unsealTitle = "Unseal this page?"
@@ -2152,7 +2159,9 @@ final class Workbench {
                 let known = try store.canInventory(pins: pins)
                 return (known, try store.read { db in try store.checkCans(db, pins: pins, known: known) })
             }.value
-            canInventory = known
+            // Canning can't be undone, so the inventory only grows: a jar canned while this
+            // check ran (after it read the Keychain) stays in it.
+            canInventory = known.union(canInventory ?? [])
             canVerificationUnavailable = false
             if checks != canChecks { canChecks = checks }
             refreshCanned()
