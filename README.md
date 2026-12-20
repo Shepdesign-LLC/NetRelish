@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="design/logo-cog.svg" width="112" alt="NetRelish">
+  <img src="design/logo-cog.svg" width="120" alt="NetRelish">
 </p>
 
 <h1 align="center">NetRelish</h1>
