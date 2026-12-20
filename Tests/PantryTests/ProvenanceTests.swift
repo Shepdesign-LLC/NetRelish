@@ -116,7 +116,7 @@ private struct AuthorityDown: Error {}
     private func seal(_ store: PantryStore, archive: Data = Fixture.archive) throws -> Item {
         try store.write { db in
             try store.sealPage(db, url: "https://example.com/pricing", title: "Pricing", body: "Pro costs $29/mo.",
-                               excerpt: nil, archive: archive, jarId: "read-later", source: .browse)
+                               excerpt: nil, archive: archive, jarId: "read-later", source: .browse, pins: MemoryCanPins())
         }
     }
 

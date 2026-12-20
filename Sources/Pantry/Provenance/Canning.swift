@@ -388,6 +388,9 @@ extension PantryStore {
         case changedWhileSigning
         /// A canned jar takes nothing new and gives nothing up. Its id.
         case jarIsCanned(String)
+        /// A canned jar is missing from the database, so every jar stays locked until it's
+        /// restored. The jar that was turned away was never canned itself.
+        case pantryLocked
     }
 
     /// Whether a jar is canned: a record is kept for it.
@@ -395,20 +398,35 @@ extension PantryStore {
         cans.contains(jarId)
     }
 
-    /// Reconcile the database with both independent sources of canned identities. When a
-    /// trusted identity is absent, no database row can safely be assumed to be a new jar:
-    /// an attacker can change page IDs too. Keep all jars locked until it is restored.
+    /// The trusted canned identities: every kept record and every Keychain pin, read apart
+    /// from the database. Throws, rather than look empty, when either can't be read.
+    public func canInventory(pins: any CanPins) throws -> Set<String> {
+        try cans.jarIds().union(pins.jarIds())
+    }
+
+    /// The jars to lock, from the trusted identities and the jars the database holds. When a
+    /// trusted identity is absent, no database row can safely be assumed to be a new jar: an
+    /// attacker can change page IDs too. So every jar stays locked until it is restored.
+    public static func lockedJarIds(known: Set<String>, current: Set<String>) -> Set<String> {
+        known.isSubset(of: current) ? known : known.union(current)
+    }
+
+    /// Reconcile the database with both independent sources of canned identities.
     public func cannedJarIds(_ db: Database, pins: any CanPins) throws -> Set<String> {
         let current = Set(try Jar.fetchAll(db).map(\.id))
-        let known = try cans.jarIds().union(pins.jarIds())
-        return known.isSubset(of: current) ? known : known.union(current)
+        return Self.lockedJarIds(known: try canInventory(pins: pins), current: current)
     }
 
     /// Checks all identities, even those removed or rekeyed in SQLite. Orphaned evidence is
     /// also surfaced on every remaining board, rather than hidden under an unreachable ID.
     public func checkCans(_ db: Database, pins: any CanPins) throws -> [String: CanCheck] {
+        try checkCans(db, pins: pins, known: try canInventory(pins: pins))
+    }
+
+    /// The same, against an inventory already read (`canInventory`), so a caller that keeps
+    /// the inventory reads the Keychain once for both.
+    public func checkCans(_ db: Database, pins: any CanPins, known: Set<String>) throws -> [String: CanCheck] {
         let current = Set(try Jar.fetchAll(db).map(\.id))
-        let known = try cans.jarIds().union(pins.jarIds())
         let missing = known.subtracting(current)
         var checks: [String: CanCheck] = [:]
         for id in current.union(known).sorted() {
@@ -427,14 +445,15 @@ extension PantryStore {
         return checks
     }
 
-    /// Store writes also refuse a rekeyed jar, including writes from App Intents without a
-    /// Workbench. Database-only tampering cannot remove the independent record inventory.
-    func requireUncanned(_ db: Database, jarId: String) throws {
-        let known = try cans.jarIds()
+    /// Store writes refuse a canned jar, and every jar while a canned one is missing,
+    /// whoever calls: the Bench, Shortcuts or a test. Both inventories count, the records and
+    /// the Keychain pins, so deleting a jar's record doesn't unlock it while its pin is there.
+    /// An inventory that can't be read refuses too: it never passes for an empty one.
+    func requireUncanned(_ db: Database, jarId: String, pins: any CanPins) throws {
+        let known = try canInventory(pins: pins)
+        guard !known.contains(jarId) else { throw CanningError.jarIsCanned(jarId) }
         let current = Set(try Jar.fetchAll(db).map(\.id))
-        guard !known.contains(jarId), known.isSubset(of: current) else {
-            throw CanningError.jarIsCanned(jarId)
-        }
+        guard known.isSubset(of: current) else { throw CanningError.pantryLocked }
     }
 
     /// The pages a canned jar's record covers: every item sealed in the jar with a saved
@@ -449,10 +468,16 @@ extension PantryStore {
     /// The record Can This Jar would sign, from the jar as it is now: each saved copy is
     /// fingerprinted from disk. A copy that's gone, or that no longer matches the fingerprint
     /// taken when it was sealed, stops canning: a broken page can't be vouched for.
-    public func canRecord(_ db: Database, jarId: String, now: Date = Date()) throws -> CanRecord {
+    /// A jar pinned in the Keychain counts as canned even with its record gone, so it can't
+    /// be canned again over its pin.
+    public func canRecord(_ db: Database, jarId: String, now: Date = Date(), pins: any CanPins) throws -> CanRecord {
         guard let jar = try Jar.fetchOne(db, key: jarId) else { throw CanningError.noSuchJar }
         guard !isCanned(jarId) else { throw CanningError.alreadyCanned }
-        try requireUncanned(db, jarId: jarId)
+        do {
+            try requireUncanned(db, jarId: jarId, pins: pins)
+        } catch CanningError.jarIsCanned(_) {
+            throw CanningError.alreadyCanned
+        }
         let sealed = try canPages(db, jarId: jarId)
         guard !sealed.isEmpty else { throw CanningError.nothingSealed }
         var pages: [CanRecord.Page] = []
@@ -478,7 +503,7 @@ extension PantryStore {
     public func can(_ db: Database, record: Data, signature: CanSignature, pins: any CanPins) throws -> CannedJar {
         let canned = CannedJar(record: record, signature: signature)
         let signed = try canned.decodedRecord()
-        let current = try canRecord(db, jarId: signed.jarId, now: signed.cannedAt)
+        let current = try canRecord(db, jarId: signed.jarId, now: signed.cannedAt, pins: pins)
         guard canned.signatureVersion == 2, canned.isSigned, try current.canonicalData() == record else { throw CanningError.changedWhileSigning }
 
         try cans.write(canned, for: signed.jarId)

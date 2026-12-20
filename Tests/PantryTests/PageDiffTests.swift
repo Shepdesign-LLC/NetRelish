@@ -149,7 +149,7 @@ import Testing
     private func seal(_ store: PantryStore, body: String) throws -> Item {
         try store.write { db in
             try store.sealPage(db, url: "https://example.com/pricing", title: "Pricing", body: body, excerpt: nil,
-                               archive: Data("A".utf8), jarId: "read-later", source: .browse)
+                               archive: Data("A".utf8), jarId: "read-later", source: .browse, pins: MemoryCanPins())
         }
     }
 

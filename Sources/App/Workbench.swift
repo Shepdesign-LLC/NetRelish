@@ -481,23 +481,34 @@ final class Workbench {
 
     enum ProofError: Error, Equatable {
         case notSealed
+        /// The page's own canned jar no longer matches its record.
         case jarChanged
+        /// A canned jar is missing from the Pantry, so no proof leaves it until it's restored,
+        /// whichever jar the page is in.
+        case pantryLocked
     }
 
     /// Never export a cached Panel item or rely on a cached can check. The save panel can
     /// stay open while the database changes; check again after it closes, before writing.
-    func proofItemForExport(_ item: Item) throws -> Item {
-        try store.read { db in
-            guard let current = try Item.fetchOne(db, key: item.id), current.state == .sealed else {
-                throw ProofError.notSealed
+    /// The check reads and fingerprints every canned saved copy, so it runs off the main
+    /// thread: the window keeps responding while it does.
+    func proofItemForExport(_ item: Item) async throws -> Item {
+        let store = self.store
+        let pins = canPins
+        let itemId = item.id
+        let (fresh, checks) = try await Task.detached(priority: .userInitiated) {
+            try store.read { db in
+                (try Item.fetchOne(db, key: itemId), try store.checkCans(db, pins: pins))
             }
-            let checks = try store.checkCans(db, pins: canPins)
-            if checks.values.contains(where: { $0.problems.contains(.jarMissing) }) ||
-                current.jarId.flatMap({ checks[$0] })?.isIntact == false {
-                throw ProofError.jarChanged
-            }
-            return current
+        }.value
+        guard let current = fresh, current.state == .sealed else { throw ProofError.notSealed }
+        if checks.values.contains(where: { $0.problems.contains(.jarMissing) }) {
+            throw ProofError.pantryLocked
         }
+        if current.jarId.flatMap({ checks[$0] })?.isIntact == false {
+            throw ProofError.jarChanged
+        }
+        return current
     }
 
     /// Asks where to save the proof of a sealed page, then saves it there: a one-page PDF,
@@ -519,8 +530,13 @@ final class Workbench {
         panel.nameFieldStringValue = ProofText.exportName(current)
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let target = panel.url else { return }
+        Task { await writeProof(current, to: target) }
+    }
+
+    /// Checks the page again and writes its proof where the save panel said.
+    func writeProof(_ current: Item, to target: URL) async {
         do {
-            let item = try proofItemForExport(current)
+            let item = try await proofItemForExport(current)
             guard let provenance = item.provenance, let path = item.snapshotPath else {
                 report("This page’s fingerprint isn’t ready yet")
                 return
@@ -535,6 +551,10 @@ final class Workbench {
             let jarName = jars.first { $0.id == item.jarId }?.name
             try ProofExport.write(item: item, provenance: provenance, archive: archive, jarName: jarName, to: target)
             report("Proof exported")
+        } catch ProofError.pantryLocked {
+            report(Self.pantryLockedLine)
+        } catch ProofError.jarChanged {
+            report(Self.proofJarChangedLine)
         } catch {
             log.error("export proof: \(errorKind(error), privacy: .public) \(String(describing: error), privacy: .private)")
             report("Couldn’t export the proof")
@@ -810,13 +830,15 @@ final class Workbench {
         // canned jar's sign-ins, and those never cross jars (non-negotiable 6).
         var cannedName: String?
         var state = interactionState
+        var refusal: String?
         if let wanted = target, isCanned(wanted) {
             cannedName = jarName(for: wanted)
+            refusal = refusalLine(for: wanted)
             target = jars.first { !isCanned($0.id) }?.id
             state = nil
         }
         guard let target, jars.contains(where: { $0.id == target }) else {
-            if let cannedName { report(Self.cannedRefusalLine(jarName: cannedName)) }
+            if let refusal { report(refusal) }
             return nil
         }
         if activeJarId != target { activate(jarId: target, brineWasShowing: brineWasShowing) }
@@ -965,7 +987,7 @@ final class Workbench {
     /// its address, lets go of its web view, and loads again in the new jar.
     func moveTab(_ tab: Tab, toJar jarId: String) {
         if isCanned(jarId) {
-            report(Self.cannedRefusalLine(jarName: jarName(for: jarId)))
+            report(refusalLine(for: jarId))
             return
         }
         guard tab.jarId != jarId, jars.contains(where: { $0.id == jarId }),
@@ -1014,7 +1036,7 @@ final class Workbench {
     func drop(_ payloads: [String], onJar jar: Jar) -> Bool {
         // A canned jar takes nothing new (ADR 0043).
         guard !isCanned(jar.id) else {
-            report(Self.cannedRefusalLine(jarName: jar.name))
+            report(refusalLine(for: jar.id))
             return false
         }
         var landed = false
@@ -1190,7 +1212,7 @@ final class Workbench {
             return false
         }
         guard !isCanned(jarId) else {
-            report(Self.cannedRefusalLine(jarName: jarName(for: jarId)))
+            report(refusalLine(for: jarId))
             return false
         }
         sealSerial += 1
@@ -1206,12 +1228,13 @@ final class Workbench {
             let (archive, extracted) = try await provider(tab)
             // A Shortcut stopped while the page froze keeps nothing: no item, no Recipe.
             try Task.checkCancellation()
+            let pins = canPins
             try store.write { db in
                 _ = try store.sealPage(
                     db, url: tab.url,
                     title: extracted.title.isEmpty ? (tab.title ?? tab.url ?? "Untitled") : extracted.title,
                     body: extracted.body, excerpt: extracted.excerpt,
-                    archive: archive, jarId: jarId, source: .browse)
+                    archive: archive, jarId: jarId, source: .browse, pins: pins)
             }
             let closed = closeIfStillOn(tab)
             if sealPhase.run?.id == run.id {
@@ -1352,6 +1375,10 @@ final class Workbench {
             guard let jar = try store.jarForSealing(db, url: url.absoluteString) else { throw ShortcutError.noJar }
             return jar
         }
+        // A canned jar takes nothing new (ADR 0043), from a Shortcut too. Said before the page
+        // loads, so nothing is fetched for a seal that can't happen. The store refuses again
+        // at the write, from inventories read fresh.
+        if isCanned(target.id) { throw shortcutRefusal(jarId: target.id) }
         let page: OffscreenPage
         do {
             page = try await offscreenLoader(url, profileJarId ?? target.id)
@@ -1371,10 +1398,18 @@ final class Workbench {
         let title = page.extracted.title.isEmpty
             ? (page.title?.isEmpty == false ? page.title! : page.url)
             : page.extracted.title
-        let item = try store.write { db in
-            try store.sealPage(db, url: page.url, title: title, body: page.extracted.body,
-                               excerpt: page.extracted.excerpt, archive: page.archive,
-                               jarId: target.id, source: source)
+        let pins = canPins
+        let item: Item
+        do {
+            item = try store.write { db in
+                try store.sealPage(db, url: page.url, title: title, body: page.extracted.body,
+                                   excerpt: page.extracted.excerpt, archive: page.archive,
+                                   jarId: target.id, source: source, pins: pins)
+            }
+        } catch PantryStore.CanningError.jarIsCanned(_) {
+            throw ShortcutError.jarCanned(target.name)
+        } catch PantryStore.CanningError.pantryLocked {
+            throw ShortcutError.pantryLocked
         }
         refreshSmartJars()
         report(Self.sealedLine(jarName: target.name))
@@ -1461,7 +1496,7 @@ final class Workbench {
         }
         guard resealingURL == nil else { return }
         if let home = item.jarId, isCanned(home) {
-            report(Self.cannedRefusalLine(jarName: jarName(for: home)))
+            report(refusalLine(for: home))
             return
         }
         resealingURL = link
@@ -1715,7 +1750,7 @@ final class Workbench {
     func requestUnseal(_ item: Item) {
         guard item.state == .sealed else { return }
         if let home = item.jarId, isCanned(home) {
-            report(Self.cannedRefusalLine(jarName: jarName(for: home)))
+            report(refusalLine(for: home))
             return
         }
         unsealRequest = item
@@ -1733,7 +1768,8 @@ final class Workbench {
         unsealRequest = nil
         let itemId = item.id
         do {
-            guard try store.write({ db in try store.unseal(db, itemId: itemId) }) != nil else { return }
+            let pins = canPins
+            guard try store.write({ db in try store.unseal(db, itemId: itemId, pins: pins) }) != nil else { return }
             if savedCopy?.id == itemId { savedCopy = nil }
             if let shown = comparison, shown.older.id == itemId || shown.newer.id == itemId { comparison = nil }
             brine = (try? store.read { db in try store.root(db).brine(db) }) ?? brine
@@ -1926,8 +1962,17 @@ final class Workbench {
     let canPins: any CanPins
 
     /// The jars locked by the independent record and Keychain inventories, so the views and
-    /// the locks below never touch the disk to ask.
+    /// the locks below never touch the disk to ask. Every jar, while a canned one is missing.
     private(set) var cannedJarIds: Set<String> = []
+
+    /// The trusted canned identities (`PantryStore.canInventory`) as last read: at launch,
+    /// by the asynchronous check and after canning. Reading them means the Keychain and the
+    /// Cans folder, so a Pantry change only reconciles this with the jars it already has.
+    /// The store's own writes read them fresh, so a stale copy here never lets one through.
+    private var canInventory: Set<String>?
+
+    /// The last inventory or check couldn't be read. Every jar stays locked until one can.
+    private var canVerificationUnavailable = false
 
     /// What the last check found, by jar id. A jar never canned is absent; one whose record
     /// is gone but whose pin isn't is here, broken.
@@ -1946,16 +1991,49 @@ final class Workbench {
         set { if !newValue { canRequest = nil } }
     }
 
-    /// Whether a jar is canned: locked for good.
+    /// Whether a jar is locked: canned for good, or held while a canned jar is missing.
     func isCanned(_ jarId: String?) -> Bool {
         guard let jarId else { return false }
         return cannedJarIds.contains(jarId)
     }
 
+    /// Whether this jar itself was canned: its record or its pin names it.
+    func isCannedIdentity(_ jarId: String?) -> Bool {
+        guard let jarId else { return false }
+        return canInventory?.contains(jarId) == true
+    }
+
+    /// Why a locked jar turned something away: it's canned, or the whole Pantry is held
+    /// because a canned jar is missing or the canned jars couldn't be checked.
+    func refusalLine(for jarId: String) -> String {
+        if canVerificationUnavailable { return Self.cannedJarsUncheckedLine }
+        return isCannedIdentity(jarId) ? Self.cannedRefusalLine(jarName: jarName(for: jarId)) : Self.pantryLockedLine
+    }
+
+    /// The same refusal, for a Shortcut to show.
+    func shortcutRefusal(jarId: String) -> ShortcutError {
+        if canVerificationUnavailable { return .cannedJarsUnchecked }
+        return isCannedIdentity(jarId) ? .jarCanned(jarName(for: jarId)) : .pantryLocked
+    }
+
+    /// Reconciles the locks with the jars the Pantry has now, from the inventory last read.
+    /// Called on every Pantry change, so it reads neither the Keychain nor the Cans folder,
+    /// except the first time, when there's no inventory yet.
     private func refreshCanned() {
+        guard let known = canInventory else { reloadCanInventory(); return }
+        let current = Set(jars.map(\.id))
+        let locked = canVerificationUnavailable
+            ? known.union(current)
+            : PantryStore.lockedJarIds(known: known, current: current)
+        if locked != cannedJarIds { cannedJarIds = locked }
+    }
+
+    /// Reads the trusted inventories now, on this thread: at launch, before the first check.
+    private func reloadCanInventory() {
         do {
-            let canned = try store.read { db in try store.cannedJarIds(db, pins: canPins) }
-            if canned != cannedJarIds { cannedJarIds = canned }
+            canInventory = try store.canInventory(pins: canPins)
+            canVerificationUnavailable = false
+            refreshCanned()
         } catch {
             canVerificationFailed()
         }
@@ -1974,7 +2052,11 @@ final class Workbench {
 
     /// Asks before canning. A jar already canned, or with nothing sealed, says why instead.
     func requestCan(_ jar: Jar) {
-        guard !isCanned(jar.id) else { report(Self.alreadyCannedLine(jarName: jar.name)); return }
+        guard !isCanned(jar.id) else {
+            report(isCannedIdentity(jar.id) && !canVerificationUnavailable
+                   ? Self.alreadyCannedLine(jarName: jar.name) : refusalLine(for: jar.id))
+            return
+        }
         guard sealedCount(in: jar) > 0 else { report(Self.nothingToCanLine); return }
         canRequest = jar
     }
@@ -1997,7 +2079,8 @@ final class Workbench {
 
         let record: Data
         do {
-            record = try store.read { db in try store.canRecord(db, jarId: jarId).canonicalData() }
+            let pins = canPins
+            record = try store.read { db in try store.canRecord(db, jarId: jarId, pins: pins).canonicalData() }
         } catch {
             report(Self.canFailedLine(error))
             return false
@@ -2022,6 +2105,7 @@ final class Workbench {
             report(Self.canFailedLine(error))
             return false
         }
+        canInventory?.insert(jarId)
         refreshCanned()
         checkCan(jarId)
         refreshSmartJars()
@@ -2058,13 +2142,18 @@ final class Workbench {
 
     /// Checks every jar, off the main thread: at launch, and when a canned jar's board or
     /// Panel shows. Every saved copy in a canned jar is read and fingerprinted again.
+    /// The inventory is read once, in the same task, and kept: the locks come from it, so
+    /// there's no second read on the main thread to disagree with the check.
     func checkCans() async {
         let store = self.store
         let pins = canPins
         do {
-            let checks = try await Task.detached(priority: .utility) {
-                try store.read { db in try store.checkCans(db, pins: pins) }
+            let (known, checks) = try await Task.detached(priority: .utility) {
+                let known = try store.canInventory(pins: pins)
+                return (known, try store.read { db in try store.checkCans(db, pins: pins, known: known) })
             }.value
+            canInventory = known
+            canVerificationUnavailable = false
             if checks != canChecks { canChecks = checks }
             refreshCanned()
         } catch {
@@ -2075,6 +2164,10 @@ final class Workbench {
     /// A failed inventory is not proof that no jars were canned. Keep the warning visible
     /// and the jars locked; a later successful check may clear this temporary failure.
     private func canVerificationFailed() {
+        canVerificationUnavailable = true
+        // Keep an inventory, empty if none was ever read, so the Pantry's changes reconcile
+        // from it without asking the Keychain again; the next check reads it afresh.
+        if canInventory == nil { canInventory = [] }
         cannedJarIds.formUnion(jars.map(\.id))
         let failed = CanCheck(canned: nil, record: nil, problems: [.verificationUnavailable])
         for jar in jars { canChecks[jar.id] = failed }
@@ -2085,6 +2178,16 @@ final class Workbench {
     static let notSignedLine = "Not canned: the record wasn’t signed"
     static let nothingToCanLine = "Seal a page in this jar first: canning vouches for what’s sealed"
     static func alreadyCannedLine(jarName: String) -> String { "\(jarName) is already canned" }
+
+    /// Anything turned away while a canned jar is missing: the jar in hand did nothing.
+    /// The board's own words for it.
+    static let pantryLockedLine = CanText.problem(.jarMissing)
+
+    /// Anything turned away while the canned jars can't be checked. The board's words too.
+    static let cannedJarsUncheckedLine = CanText.problem(.verificationUnavailable)
+
+    /// Export Proof, when the page's canned jar no longer matches its record.
+    static let proofJarChangedLine = "This page’s jar no longer matches its record, so its proof wasn’t exported"
 
     /// Anything turned away by a canned jar.
     static func cannedRefusalLine(jarName: String) -> String {

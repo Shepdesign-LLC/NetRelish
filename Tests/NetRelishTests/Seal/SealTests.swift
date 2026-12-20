@@ -553,7 +553,7 @@ private struct FixedSummarizer: Summarizer {
         let (bench, jar) = try await cannableBench()
         let page = try #require(bench.sealedItems.first)
         #expect(await bench.canJar(jar))
-        #expect(try bench.proofItemForExport(page).id == page.id)
+        #expect(try await bench.proofItemForExport(page).id == page.id)
         try bench.store.write { db in
             var changed = try #require(try Item.fetchOne(db, key: page.id))
             switch field {
@@ -565,7 +565,7 @@ private struct FixedSummarizer: Summarizer {
         }
 
         #expect(bench.canChecks[jar.id]?.isIntact == true, "the cached check predates the edit")
-        #expect(throws: Workbench.ProofError.jarChanged) { try bench.proofItemForExport(page) }
+        await #expect(throws: Workbench.ProofError.jarChanged) { try await bench.proofItemForExport(page) }
         await bench.checkCans()
         let check = try #require(bench.canChecks[jar.id])
         #expect(check.problems == [.pageChanged("Invoice terms")])
@@ -596,9 +596,76 @@ private struct FixedSummarizer: Summarizer {
         #expect(line.broken)
         #expect(line.text == CanText.problem(.jarMissing))
         let page = try #require(reopened.sealedItems.first { $0.jarId == replacement.id })
-        #expect(throws: Workbench.ProofError.jarChanged) { try reopened.proofItemForExport(page) }
+        // The replacement was never canned: what's wrong is the whole Pantry, and it says so.
+        await #expect(throws: Workbench.ProofError.pantryLocked) { try await reopened.proofItemForExport(page) }
         reopened.requestUnseal(page)
         #expect(reopened.unsealRequest == nil)
+        #expect(reopened.fillStatus == Workbench.pantryLockedLine)
+        reopened.requestCan(replacement)
+        #expect(reopened.canRequest == nil)
+        #expect(reopened.fillStatus == Workbench.pantryLockedLine, "not “already canned”: it never was")
+        #expect(!reopened.isCannedIdentity(replacement.id))
+        #expect(reopened.isCannedIdentity(jar.id))
+    }
+
+    @Test("A canned jar whose record was deleted stays locked by its pin, from a Shortcut too")
+    func pinOutlivesRecord() async throws {
+        let (bench, jar) = try await cannableBench()
+        #expect(await bench.canJar(jar))
+        let record = try #require(bench.store.cans.location(of: jar.id))
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: record.path)
+        try FileManager.default.removeItem(at: record)
+
+        let defaults = try #require(UserDefaults(suiteName: "netrelish.tests.\(UUID().uuidString)"))
+        let reopened = Workbench(store: bench.store, defaults: defaults,
+                                 canSigner: EphemeralCanSigner(), canPins: bench.canPins)
+        let loads = LoadCount()
+        reopened.offscreenLoader = { url, _ in
+            loads.count += 1
+            return Workbench.OffscreenPage(
+                archive: Data("WEBARCHIVE".utf8),
+                extracted: Extraction.Result(title: "Forged", excerpt: "", body: ""),
+                url: url.absoluteString, title: "Forged")
+        }
+        #expect(reopened.isCanned(jar.id))
+        await #expect(throws: ShortcutError.jarCanned("Meridian")) {
+            try await reopened.sealPage(at: URL(string: "https://example.com/forged")!, into: jar.id)
+        }
+        #expect(loads.count == 0, "refused before the page loads")
+        let page = try #require(reopened.sealedItems.first { $0.jarId == jar.id })
+        reopened.unseal(page)
+        #expect(reopened.sealedItems.contains { $0.id == page.id }, "the store counts the pin too")
+    }
+
+    /// How often a stubbed off-screen load ran.
+    @MainActor private final class LoadCount { var count = 0 }
+
+    /// Pins that count how often the Keychain would be asked for its inventory.
+    private final class CountingPins: CanPins, @unchecked Sendable {
+        private let lock = NSLock()
+        private var reads = 0
+        var inventoryReads: Int { lock.lock(); defer { lock.unlock() }; return reads }
+        func jarIds() throws -> Set<String> { lock.lock(); reads += 1; lock.unlock(); return [] }
+        func pin(_ pin: CanPin, for jarId: String) throws {}
+        func pin(for jarId: String) -> CanPin? { nil }
+        func unpin(_ jarId: String) throws {}
+    }
+
+    @Test("A Pantry change doesn't ask the Keychain; the check asks once")
+    func inventoryIsCached() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "netrelish.tests.\(UUID().uuidString)"))
+        let pins = CountingPins()
+        let bench = Workbench(store: try PantryStore(), defaults: defaults,
+                              canSigner: EphemeralCanSigner(), canPins: pins)
+        let atLaunch = pins.inventoryReads
+        #expect(atLaunch == 1, "read once at launch, before the first check")
+        bench.newJar(name: "Ash", tint: nil, shelfLifeDays: 3)
+        bench.load()
+        bench.load()
+        #expect(pins.inventoryReads == atLaunch, "reconciled from the inventory already read")
+        await bench.checkCans()
+        #expect(pins.inventoryReads == atLaunch + 1, "the check reads it once, for the check and the locks")
+        for jar in bench.jars { #expect(!bench.isCanned(jar.id)) }
     }
 
     private struct UnavailablePins: CanPins {

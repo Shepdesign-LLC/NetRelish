@@ -34,7 +34,7 @@ private struct ModelGaveUp: Error {}
                       jarId: String = "read-later") throws -> Item {
         try store.write { db in
             try store.sealPage(db, url: "https://example.com/terms", title: "Invoice terms", body: body,
-                               excerpt: nil, archive: Data("ARCHIVE".utf8), jarId: jarId, source: .browse)
+                               excerpt: nil, archive: Data("ARCHIVE".utf8), jarId: jarId, source: .browse, pins: MemoryCanPins())
         }
     }
 

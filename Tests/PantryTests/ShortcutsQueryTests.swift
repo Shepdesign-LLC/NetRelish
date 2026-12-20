@@ -36,7 +36,7 @@ import Testing
         let clients = try jar("Clients", in: store)
         let item = try store.write { db in
             try store.sealPage(db, url: "https://example.com/terms", title: "Terms", body: "Net thirty with a pumpernickel clause.",
-                               excerpt: "Net thirty.", archive: Data("ARCHIVE".utf8), jarId: clients.id, source: .shortcut)
+                               excerpt: "Net thirty.", archive: Data("ARCHIVE".utf8), jarId: clients.id, source: .shortcut, pins: MemoryCanPins())
         }
         #expect(item.state == .sealed)
         #expect(item.sealedAt != nil)
@@ -59,7 +59,7 @@ import Testing
         }
         let item = try store.write { db in
             try store.sealPage(db, url: "https://example.com/a", title: "A", body: nil, excerpt: nil,
-                               archive: Data(), jarId: clients.id, source: .browse)
+                               archive: Data(), jarId: clients.id, source: .browse, pins: MemoryCanPins())
         }
         let batches = try store.read { db in try Batch.fetchAll(db) }
         #expect(batches.count == 1)
@@ -103,7 +103,7 @@ import Testing
         let clients = try jar("Clients", in: store)
         try store.write { db in
             _ = try store.sealPage(db, url: "https://example.com/terms", title: "Pumpernickel terms", body: "pumpernickel",
-                                   excerpt: nil, archive: Data(), jarId: clients.id, source: .browse)
+                                   excerpt: nil, archive: Data(), jarId: clients.id, source: .browse, pins: MemoryCanPins())
             _ = try store.capture(db, url: "https://example.com/rye", title: "Pumpernickel and rye", source: .shortcut)
         }
         let found = try PantryItemQuery.search(in: store, for: "pumpernickel")
