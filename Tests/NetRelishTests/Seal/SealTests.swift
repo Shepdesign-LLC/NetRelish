@@ -612,7 +612,8 @@ private struct FixedSummarizer: Summarizer {
     func pinOutlivesRecord() async throws {
         let (bench, jar) = try await cannableBench()
         #expect(await bench.canJar(jar))
-        let record = try #require(bench.store.cans.location(of: jar.id))
+        let record = bench.store.cans.directory.appendingPathComponent("\(jar.id).can")
+        #expect(FileManager.default.fileExists(atPath: record.path))
         try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: record.path)
         try FileManager.default.removeItem(at: record)
 
