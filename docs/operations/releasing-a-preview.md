@@ -2,7 +2,7 @@
 title: Releasing a preview — the Direct build as a disk image
 type: operation
 created: 2026-11-13
-updated: 2026-11-21
+updated: 2026-12-23
 sources:
   - code: .github/workflows/release.yml
   - code: scripts/release_notes.py
@@ -10,7 +10,9 @@ sources:
   - code: Sources/App/License.swift
   - code: Sources/App/NetRelishApp.swift
   - code: CHANGELOG.md
-verified_at: 6306c6e
+  - code: .github/workflows/changelog.yml
+  - code: scripts/update_changelog.py
+verified_at: a1b5030
 ---
 
 # Releasing a preview
@@ -75,6 +77,24 @@ for it afterward.
 > every commit up to its tag: list them from the previous tag to `main` before writing the
 > next section. The first changelog left #78 to #90 under Unreleased although `v0.5.0`
 > already contained them, because the 0.5.0 notes named only its headline features.
+
+Since #138, `CHANGELOG.md`'s Unreleased section fills itself. When a pull request into
+`main` is merged, `.github/workflows/changelog.yml` runs `scripts/update_changelog.py` on
+`main`, which files the title under Added (`feat`), Fixed (`fix`) or Changed (anything
+else) (`scripts/update_changelog.py:62`), and opens or updates a pull request from
+`bot/changelog/pr-N` for review. Cutting a release still means renaming Unreleased to the
+version and date by hand.
+
+> ⚠️ **The changelog bot skips its own pull requests by branch name.** Both the workflow's
+> `if:` and `should_skip_pull_request` (`scripts/update_changelog.py:26`) skip a head
+> branch matching `bot/changelog/pr-N`; rename that branch and every merge of a changelog
+> pull request opens another one.
+
+> ⚠️ **The changelog workflow runs on `pull_request_target` with a write token.** It never
+> checks out the merged branch: the read-only job runs `main`'s script and hands on a
+> patch, and the writing job applies it only if `main` has not moved and the patch touches
+> `CHANGELOG.md` alone (`.github/workflows/changelog.yml:75`). Keep that split. If `main`
+> moved in between, the run fails and has to be rerun.
 
 > ⚠️ **Notes and a changelog date written early are wrong by the time of the tag.** The
 > 0.6.0 notes and its changelog section were merged on 2026-11-18, three days and four

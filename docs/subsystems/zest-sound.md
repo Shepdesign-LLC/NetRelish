@@ -2,7 +2,7 @@
 title: Zest sound — one kit, four tools
 type: subsystem
 created: 2026-11-13
-updated: 2026-11-21
+updated: 2026-12-23
 sources:
   - code: zest/apps/zest/index.html
   - code: zest/apps/mail/index.html
@@ -11,7 +11,8 @@ sources:
   - code: zest/tests/sound.js
   - code: zest/tests/run.js
   - code: zest/README.md
-verified_at: 0d45775
+  - code: zest/scripts/vendor.config.json
+verified_at: a1b5030
 ---
 
 # Zest sound
@@ -75,6 +76,10 @@ the toast function takes a sound name, and the copy and download helpers play `d
 > visible.** In this Chromium an element inside a closed `<details>` still reports an
 > `offsetParent` and a non-zero box. Ask Playwright (`isVisible`) instead. Two checks
 > passed for the wrong reason before this was found.
+
+Zest MD's vendored DOMPurify is 3.5.0 since #124 and #125. A library bump changes the
+test pin and the copy the app ships together: `zest/scripts/vendor.config.json`,
+`zest/vendor/`, `Resources/Zest/vendor/` and both `NOTICE` files ([[zest-window]]).
 
 > ⚠️ **The suites allow no outside host at all.** The fonts and Zest MD's libraries are
 > vendored and load from the machine, so `zest/tests/sound.js` aborts every request that

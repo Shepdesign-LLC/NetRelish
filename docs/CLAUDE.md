@@ -160,6 +160,8 @@ change this definition, fix the pathspec in
 | `WelcomeSheet`, `WelcomeText`, the Workbench's welcome state (`showingWelcome`, `welcomesAtLaunch`, `welcome.seen`), Help › Welcome to NetRelish | [[welcome]] |
 | CI workflows, `project.yml`, the generator scripts, how generated files are checked | [[building-without-a-mac]] |
 | The Release workflow, release notes, the license address a release is built with | [[releasing-a-preview]] |
+| Canning and Unseal: `Sources/Pantry/Provenance/Canning.swift`, `Sources/Vault/CanningKey.swift`, `// MARK: Canning` in the Workbench, `CanText`, `PantryStore.unseal` | [[canning]] |
+| `docs/ROADMAP.md`'s Positioning or Who it's for, the README's front page, the mark or relish rules in `design/DESIGN_MANIFEST.md` §2, §4, §12 | [[positioning]] |
 | Entitlements, Info.plist privacy keys, a `PrivacyInfo.xcprivacy`, a new UserDefaults/file-date/disk-space/boot-time call, a WebKit permission delegate | [[privacy-and-sandbox]] |
 
 The table grows with the wiki. An area with no row has no page yet.
