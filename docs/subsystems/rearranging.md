@@ -2,7 +2,7 @@
 title: Rearranging — right-click and drag on the Shelf and tab strip
 type: subsystem
 created: 2026-11-13
-updated: 2026-11-21
+updated: 2026-12-23
 sources:
   - code: Sources/App/Workbench.swift
   - code: Sources/App/NetRelishApp.swift
@@ -12,7 +12,7 @@ sources:
   - code: Sources/Bench/BrineView.swift
   - code: Sources/UI/Components.swift
   - code: Tests/NetRelishTests/RearrangeTests.swift
-verified_at: 6306c6e
+verified_at: a1b5030
 ---
 
 # Rearranging
@@ -25,18 +25,18 @@ and tested, see [[building-without-a-mac]].
 ## The split: views ask, the Workbench decides
 
 The views carry no rules. They call one of a handful of functions on `Workbench`, under
-`// MARK: Rearranging` (`Sources/App/Workbench.swift:818`), and those decide what moves
+`// MARK: Rearranging` (`Sources/App/Workbench.swift:922`), and those decide what moves
 and what is left behind. That is why the tests in
 `Tests/NetRelishTests/RearrangeTests.swift` drive the
 Workbench directly and never a view.
 
 | Gesture | View | Workbench |
 |---|---|---|
-| Slide a jar along the Shelf | `slideGesture` (`Sources/Shelf/ShelfView.swift:323`) | `moveJar(_:to:)` (`Sources/App/Workbench.swift:826`) |
-| Move Up, Move Down, color | jar menu (`Sources/Shelf/ShelfView.swift:240`) | `moveJar(_:by:)`, `setTint` |
-| Tab onto a tab | `.draggable` + `.dropDestination` on `TabChip` (`Sources/Bench/TabStrip.swift:233`) | `drop(_:onTab:)` (`Sources/App/Workbench.swift:954`) |
-| Tab or Brine row onto a jar | `.dropDestination` on `JarTile` (`Sources/Shelf/ShelfView.swift:190`) | `drop(_:onJar:)` (`Sources/App/Workbench.swift:934`) |
-| Tab menu | `menu(for:)` (`Sources/Bench/TabStrip.swift:244`) | `togglePin`, `setGlyph`, `copyLink`, `moveTab(_:toJar:)`, `closeOtherTabs` |
+| Slide a jar along the Shelf | `slideGesture` (`Sources/Shelf/ShelfView.swift:332`) | `moveJar(_:to:)` (`Sources/App/Workbench.swift:930`) |
+| Move Up, Move Down, color | jar menu (`Sources/Shelf/ShelfView.swift:245`) | `moveJar(_:by:)`, `setTint` |
+| Tab onto a tab | `.draggable` + `.dropDestination` on `TabChip` (`Sources/Bench/TabStrip.swift:233`) | `drop(_:onTab:)` (`Sources/App/Workbench.swift:1067`) |
+| Tab or Brine row onto a jar | `.dropDestination` on `JarTile` (`Sources/Shelf/ShelfView.swift:190`) | `drop(_:onJar:)` (`Sources/App/Workbench.swift:1042`) |
+| Tab menu | `menu(for:)` (`Sources/Bench/TabStrip.swift:250`) | `togglePin`, `setGlyph`, `copyLink`, `moveTab(_:toJar:)`, `closeOtherTabs` |
 | Jars › Move Jar Up / Down, Tab › Move Tab Left / Right, Tab › Move Tab to Jar | menu bar (`Sources/App/NetRelishApp.swift`) | `moveJar(_:by:)`, `moveTab(_:onto:)`, `drop(_:onJar:)` |
 
 > ⚠️ **Every drag and every right-click item needs a menu-bar route too.** A right-click
@@ -76,7 +76,7 @@ drip itself is [[workbench-shell]]'s.
 
 > ⚠️ **A web view left behind in another window is still a live page.** Until that window
 > lets it go, it can navigate and report back by tab id. So `tabDidNavigate`
-> (`Sources/App/Workbench.swift:996`) is told which jar's web view is reporting and
+> (`Sources/App/Workbench.swift:1109`) is told which jar's web view is reporting and
 > ignores one that isn't the tab's jar, and each window drops moved tabs' web views in
 > `forgetStale` (`Sources/Bench/BenchView.swift:69`) when the open tabs change. The same
 > function lets go of pages whose tab was closed in the other window. A new
@@ -84,27 +84,27 @@ drip itself is [[workbench-shell]]'s.
 
 > ⚠️ **`moveTab(_:toJar:)` clears `interactionState` deliberately.** History and form
 > state were made with the old jar's sign-ins. The same rule is in
-> `restore(_:into:)` (`Sources/App/Workbench.swift:1628`): a Brine row gets its history
+> `restore(_:into:)` (`Sources/App/Workbench.swift:2260`): a Brine row gets its history
 > back only in the jar it sank from. Both look like lost data. Both are the rule.
 
 > ⚠️ **Anything that awaits and then acts on a tab must check the tab's jar again.** A
 > move keeps the tab's id and address, so a check on those two alone passes for a tab that
 > is now somewhere else. Seal froze a page, came back, and closed the tab in the jar it
-> had just been moved to. `closeIfStillOn` (`Sources/App/Workbench.swift:1325`) now
-> requires the same jar as well, and so does `toggleReader` (`Sources/App/Workbench.swift:1495`),
+> had just been moved to. `closeIfStillOn` (`Sources/App/Workbench.swift:1455`) now
+> requires the same jar as well, and so does `toggleReader` (`Sources/App/Workbench.swift:1629`),
 > which would otherwise lay the old jar's article over the tab in its new jar.
 
 > ⚠️ **`sortOrder` has gaps.** Closing or moving a tab does not renumber the strip. A new
-> tab takes `max + 1` (`Sources/App/Workbench.swift:750`), never the count of tabs. The
+> tab takes `max + 1` (`Sources/App/Workbench.swift:854`), never the count of tabs. The
 > count put new tabs in the middle of a strip that had lost its first tabs.
 
 > ⚠️ **Do not call `load()` after reordering jars.** `load()` resets the active jar from
 > the database, which throws the user out of Brine or any other smart jar. Use
-> `reloadJars()` (`Sources/App/Workbench.swift:821`), which re-reads the order and
+> `reloadJars()` (`Sources/App/Workbench.swift:925`), which re-reads the order and
 > nothing else.
 
 > ⚠️ **Every way into a jar plays the jar fill, through `fillJar(_:)`.** A drop on a jar
-> calls it in `drop(_:onJar:)` (`Sources/App/Workbench.swift:948`), and Seal's overlay calls
+> calls it in `drop(_:onJar:)` (`Sources/App/Workbench.swift:1042`), and Seal's overlay calls
 > it when its chip lands. A new path that puts something in a jar (a menu item, a Shortcut
 > with a window) must call it too, once, after the write, or the jar's level changes with no
 > drip and no count badge.
@@ -119,7 +119,7 @@ drip itself is [[workbench-shell]]'s.
 
 > ⚠️ **Tab icons live in `UserDefaults`, not the Pantry**, because `Tab` has no field for
 > them (ADR 0028). They are pruned in `forgetGlyphsOfGoneTabs`
-> (`Sources/App/Workbench.swift:968`) against every open tab in the database. A test that
+> (`Sources/App/Workbench.swift:1088`) against every open tab in the database. A test that
 > sets an icon must give its `Workbench` its own `UserDefaults`, or another test's
 > Workbench on a different Pantry prunes it.
 

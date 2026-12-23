@@ -2,7 +2,7 @@
 title: Accessibility — what VoiceOver hears, and what works without a mouse
 type: subsystem
 created: 2026-11-18
-updated: 2026-11-21
+updated: 2026-12-23
 sources:
   - code: Sources/UI/Accessibility.swift
   - code: Sources/UI/Components.swift
@@ -20,7 +20,7 @@ sources:
   - code: Sources/App/UITestFixture.swift
   - code: Tests/NetRelishUITests/CaptureJarSealUITests.swift
   - code: Tests/NetRelishTests/Accessibility/UITestFixtureAccessibilityTests.swift
-verified_at: 6306c6e
+verified_at: a1b5030
 ---
 
 # Accessibility
@@ -35,17 +35,17 @@ forced, are in ADR 0036. This page is how it is put together. The window it sits
 | Piece | Where | What it does |
 |---|---|---|
 | `NRAnnounce.post(_:priority:)` | `Sources/UI/Accessibility.swift:15` | Speaks a result nothing on screen announces. Posts `.announcementRequested` against the key window, so it is silent when no window is up. |
-| `nrSystemAccessibility()` | `Sources/UI/Accessibility.swift:40` | Hands SwiftUI's live `accessibilityReduceMotion` to the design system's `\.nrReduceMotion`. Applied once per window root (`Sources/App/NetRelishApp.swift:96`, `:221`, `:228`). |
+| `nrSystemAccessibility()` | `Sources/UI/Accessibility.swift:40` | Hands SwiftUI's live `accessibilityReduceMotion` to the design system's `\.nrReduceMotion`. Applied once per window root (`Sources/App/NetRelishApp.swift:96`, `:233`, `:240`, `:247`). |
 | `nrFocusRing(cornerRadius:inset:)` | `Sources/UI/Components.swift:114` | The one `--nr-focus` ring (manifest §4, placement 7), with its own `@FocusState` and `focusEffectDisabled()`. `NRFocusRing` (`:82`) is the same ring where the caller already tracks focus. |
 
 ## What gets spoken, and by whom
 
 Spoken lines are user-facing copy and live as named statics beside the code that fires
-them, so a test pins each one: `Workbench.capturedLine` (`Sources/App/Workbench.swift:1559`),
-`sealedLine(jarName:)` (`:1210`), `sankLine(titles:)` (`:1074`),
+them, so a test pins each one: `Workbench.capturedLine` (`Sources/App/Workbench.swift:1693`),
+`sealedLine(jarName:)` (`:1294`), `sankLine(titles:)` (`:1157`),
 `ShelfView.boardLine(jarName:)`, `JarTile.movedLine(jarName:)`,
-`SmartJarRowView.restoreAnnouncement(jarName:)` (`Sources/Bench/BrineView.swift:207`),
-`CommandSpeech` (`Sources/App/NetRelishApp.swift:330`), `WelcomeText.spoken(_:)`
+`SmartJarRowView.restoreAnnouncement(jarName:)` (`Sources/Bench/BrineView.swift:243`),
+`CommandSpeech` (`Sources/App/NetRelishApp.swift:342`), `WelcomeText.spoken(_:)`
 (`Sources/App/WelcomeSheet.swift:43`, a card of the welcome sheet, [[welcome]]).
 
 > ⚠️ **A result is spoken once, by one owner.** The address row's status line speaks every
@@ -99,17 +99,17 @@ Two rotors exist, both in the namespace form: "Jars" over the Shelf's tiles
 `focusOrder(jarIds:)`/`neighbor(of:in:by:)` step between them with the arrow keys, stopping
 at both ends rather than wrapping. The tab strip has the same shape with
 `TabStrip.neighbor(of:in:offset:)`, and `TabCycle.neighbor(of:in:step:)`
-(`Sources/App/NetRelishApp.swift:318`) backs ⌃Tab. Rows and chips take focus with
+(`Sources/App/NetRelishApp.swift:330`) backs ⌃Tab. Rows and chips take focus with
 `.focusable(interactions: .activate)`, so Space and Return press them; each region is a
 `focusSection()` so focus arrives as a whole.
 
 New keys and menu items are the table in ADR 0036. ⌘L goes through
-`Workbench.focusAddress()` (`Sources/App/Workbench.swift:1531`), a counter the address row
+`Workbench.focusAddress()` (`Sources/App/Workbench.swift:1665`), a counter the address row
 watches (`Sources/Bench/ShellRows.swift:160`), because the field is in another view.
 
 > ⚠️ **Every menu route into a jar must play the jar fill.** Tab › Move Tab to Jar
-> (`Sources/App/NetRelishApp.swift:192`), the tab's own Move to Jar
-> (`Sources/Bench/TabStrip.swift:265`) and Brine's Restore all take the drop's path so
+> (`Sources/App/NetRelishApp.swift:204`), the tab's own Move to Jar
+> (`Sources/Bench/TabStrip.swift:269`) and Brine's Restore all take the drop's path so
 > `fillJar(_:)` runs exactly once. A plain `moveTab` is silent and leaves the jar unfilled.
 > The same trap, from the drag side, is in [[rearranging]].
 
@@ -118,7 +118,7 @@ watches (`Sources/Bench/ShellRows.swift:160`), because the field is in another v
 Reduce Motion, Reduce Transparency, Increase Contrast and Differentiate Without Color each
 change something; the table is in ADR 0036. The alternates are picked per surface —
 `ShellInk` (`Sources/Bench/ShellRows.swift:609`) is the shared pair for hairlines and edges
-— because `tokens.css` carries no contrast set yet.
+— because `design/tokens.css` carries no contrast set yet.
 
 > ⚠️ **Read the settings from SwiftUI's environment, not once at launch.**
 > `\.nrReduceMotion`'s default is `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`,
@@ -133,6 +133,15 @@ Restore to…, and through Tab › Move Tab to Jar) using accessibility identifi
 only, which is why it is also the VoiceOver proof. It runs under its own scheme,
 **NetRelish UI Tests**, in its own CI job; the existing Test job is untouched. See
 [[building-without-a-mac]].
+
+> ⚠️ **The menu-bar route checks Meridian's count before anything else.** On CI the click
+> on Tab › Move Tab to Jar › Meridian has twice run nothing (#118, #130), and the test then
+> failed a step later as a missing chip. Since #131 and #133 it points at Move Tab to Jar,
+> then at Meridian, then clicks, as a person does, and `moved(in:by:menu:item:)` checks that
+> Meridian's spoken count went from 0 tabs to 1 before ⌘4
+> (`Tests/NetRelishUITests/CaptureJarSealUITests.swift:116`). A failure there names the
+> menu click, not the jar. Whether the hover fixes the flake is unproven until several CI
+> runs pass in a row.
 
 > ⚠️ **The fixture is `#if DEBUG` on both sides.** `Sources/App/UITestFixture.swift` is
 > wholly inside it, and so are its three call sites (`Sources/App/NetRelishApp.swift:71`,

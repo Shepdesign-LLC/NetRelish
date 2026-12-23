@@ -2,13 +2,15 @@
 title: Building without a Mac — CI is the compiler
 type: operation
 created: 2026-11-13
-updated: 2026-11-21
+updated: 2026-12-23
 sources:
   - code: .github/workflows/ci.yml
   - code: .github/workflows/codeql.yml
   - code: .github/workflows/zest-tests.yml
   - code: .github/workflows/dmg-preview.yml
   - code: .github/workflows/regen-project.yml
+  - code: scripts/xcodegen.sh
+  - code: scripts/xcodegen-version.txt
   - code: project.yml
   - code: scripts/gen-symbols.swift
   - code: scripts/gen-pantry.swift
@@ -16,7 +18,7 @@ sources:
   - code: design/NetRelish.json
   - code: Resources/PrivacyInfo.xcprivacy
   - code: Sources/ShareExtension/PrivacyInfo.xcprivacy
-verified_at: 0d45775
+verified_at: a1b5030
 ---
 
 # Building without a Mac
@@ -32,21 +34,21 @@ CI is the compiler and the test runner. This page is the routine, and what goes 
 |---|---|
 | Write the code and its tests | the session |
 | Push, and open a draft pull request early | CI starts on the pull request |
-| If a Swift file was added, removed or moved: regenerate the Xcode project | `.github/workflows/regen-project.yml`, started by hand with the branch name (`.github/workflows/regen-project.yml:19`) |
+| If a Swift file was added, removed or moved: regenerate the Xcode project | `.github/workflows/regen-project.yml`, started by hand with the branch name (`.github/workflows/regen-project.yml:28`) |
 | Read the result of each job and fix | `.github/workflows/ci.yml` |
 
 `.github/workflows/ci.yml` runs seven things. Three are free: "What changed"
 (`.github/workflows/ci.yml:48`), "Generated files match their sources"
 (`.github/workflows/ci.yml:153`) and the CodeQL gate self-test
-(`.github/workflows/ci.yml:390`). The two builds (`.github/workflows/ci.yml:195`), the tests
-(`.github/workflows/ci.yml:261`), the UI tests (`.github/workflows/ci.yml:297`) and the
-PantryKit package (`.github/workflows/ci.yml:352`) run on `xcode-27`, the only image with
+(`.github/workflows/ci.yml:393`). The two builds (`.github/workflows/ci.yml:198`), the tests
+(`.github/workflows/ci.yml:264`), the UI tests (`.github/workflows/ci.yml:300`) and the
+PantryKit package (`.github/workflows/ci.yml:355`) run on `xcode-27`, the only image with
 the macOS 27 SDK, and can sit in the queue for a long time.
 
 **The builds, the tests and the PantryKit package run only when the commit can change what
 they compile** (ADR 0037). "What changed" diffs against the base and sets one output they
 depend on, through the `needs:`/`if:` pair on each of them
-(`.github/workflows/ci.yml:201`, `:210`); a commit touching nothing but `docs/`, `zest/`,
+(`.github/workflows/ci.yml:204`, `:213`); a commit touching nothing but `docs/`, `zest/`,
 `.claude/`, a root `*.md` or the other workflows skips them, and the three free jobs still
 run. CodeQL skips the same kind of commit through its own `paths-ignore`
 (`.github/workflows/codeql.yml:241`), analyzes one flavour on a pull request and both on
@@ -66,6 +68,22 @@ suites do run in the session.
 > Swift file, run the `.github/workflows/regen-project.yml` workflow on the branch. It pushes a commit to
 > that branch.
 
+> ⚠️ **XcodeGen is pinned to bytes, never taken from Homebrew** (ADR 0040). Two XcodeGens
+> do not write the same project (2.48.0 adds `buildArchitectures` to every scheme, 2.46.0
+> does not), and `brew install xcodegen` keeps whatever version a runner already has: on
+> 2026-11-26 the generated-files check passed on #115 and failed on #118 with identical
+> inputs. `scripts/xcodegen.sh` fetches the version and sha256 named in
+> `scripts/xcodegen-version.txt` and prints its path; CI (`.github/workflows/ci.yml:183`)
+> and the regenerate workflow both call it. To move the version, change both fields and
+> commit the project it writes in the same commit.
+
+> ⚠️ **`.github/workflows/regen-project.yml` runs `main`'s copy of its own steps.** A
+> manual dispatch reads the workflow from the ref it is dispatched on, not from the
+> `branch` input, so an edit to that file takes effect only once it is on `main`; the
+> scripts it runs are read from the branch. Run 27 mixed the two: `main`'s unpinned
+> `brew install xcodegen` against a branch's pinned scripts tripped the pin's own check
+> (`.github/workflows/regen-project.yml:18`).
+
 > ⚠️ **After `.github/workflows/regen-project.yml` runs, the branch has a commit you do not have.** Fetch
 > and put your new commits on top of it before pushing again, or the push is rejected.
 
@@ -77,7 +95,7 @@ suites do run in the session.
 > required check, that filter has to become a job-level gate too** (ADR 0037).
 
 > ⚠️ **`ui-tests` is not behind the gate.** It has no `needs:`/`if:` pair
-> (`.github/workflows/ci.yml:297`), so it takes an `xcode-27` runner on every pull request,
+> (`.github/workflows/ci.yml:300`), so it takes an `xcode-27` runner on every pull request,
 > a docs-only one included: it ran on the release-notes pull request for 0.6.0 while the
 > builds and the tests were skipped. The gate was written on one branch and the job on
 > another, and ADR 0037 says the job takes the same pair when it lands. It hasn't yet.

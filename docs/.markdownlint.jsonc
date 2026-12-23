@@ -1,0 +1,14 @@
+// markdownlint settings for the wiki under docs/ (docs/CLAUDE.md sets the page format).
+{
+  // Prose is wrapped by hand near 90 columns; tables and citations run longer.
+  "MD013": false,
+  // A page's frontmatter `title` is metadata; the page's one H1 is its heading.
+  "MD025": { "front_matter_title": "" },
+  // Each trap is its own `> ⚠️` paragraph (docs/CLAUDE.md), so quotes sit side by side.
+  "MD028": false,
+  // Tables are written compact, as `|---|`.
+  "MD060": false,
+  // log.md is append-only, and a page re-checked twice on one day has two entries with the
+  // same dated heading (2026-11-13). Old entries are never rewritten, so repeats stay.
+  "MD024": false
+}

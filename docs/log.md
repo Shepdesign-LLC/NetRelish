@@ -194,6 +194,7 @@ Append-only. Newest entries at the bottom.
   standard macOS job on this public repository and omits the `xcode-27` jobs from the billable
   map altogether, while their runner names and group read as hosted larger runners. Settings →
   Actions → Runners, and the billing page's per-SKU breakdown, are the only places that say.
+
 ## [2026-11-18] accessibility: a new page, and citations into four others
 
 - New page [[accessibility]] for the P5 pass (ADR 0036): the three pieces (`NRAnnounce`,
@@ -213,6 +214,7 @@ Append-only. Newest entries at the bottom.
   A trap: a new target or scheme in `project.yml` is as stale-making as a new Swift file,
   because the committed project holds `xcshareddata/xcschemes/`
 - workbench-shell: unchanged. Its hover-at-opacity-0 trap is linked, not copied
+
 ## [2026-11-21] sync after 0.6.0: citations, the held tab, CI's seventh job
 
 Run after the v0.6.0 release. Code had moved under eight pages since each was last checked
@@ -254,3 +256,25 @@ Run after the v0.6.0 release. Code had moved under eight pages since each was la
 - rearranging, releasing-a-preview: read against the change; nothing in them is affected
 - One claim on the new page is marked unverified: why Start waits for the sheet to go before
   asking for the address field. Nothing here has run on a Mac
+
+## [2026-12-23] sync after 0.7.0: canning, pinned XcodeGen, the changelog bot, positioning
+
+- Every page was stamped against `6306c6e` or `0d45775`, neither of which is in the
+  repository any more. All are checked against `a1b5030` now
+- Citations: every `path:line` re-pointed at the declaration it names in `a1b5030`. Tabs and
+  window drag (#115 to #130), canning and unseal moved most of `Sources/App/Workbench.swift`
+- [[canning]]: new. ADR 0041, 0043 and 0044 (#127, #129, #139 to #141): the record, the pins,
+  the Pantry-wide lock, and five traps
+- [[positioning]]: new, the first concept page. Only the lines `docs/ROADMAP.md` approves,
+  the audience in its order, the wedge as the third point, and the mark and relish rules
+  as the README's front page (#136) applied them
+- building-without-a-mac: XcodeGen is pinned by version and hash (ADR 0040, #119), and
+  regen-project runs `main`'s copy of its steps
+- releasing-a-preview: the changelog bot (#138) and two traps
+- accessibility: the menu-bar route's checkpoint on Meridian's count (#131, #133); the
+  contrast note names `design/tokens.css` by its full path
+- zest-sound, zest-window: DOMPurify 3.5.0 (#124, #125) and the bundle's new size
+- privacy-and-sandbox, welcome, rearranging, workbench-shell: citations only. ATS was
+  removed in #123 and restored in #126, so the table stands
+- Not done: jar notes (ADR 0042, #128) have no page yet; [[canning]] names them where they
+  meet a canned jar

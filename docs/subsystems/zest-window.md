@@ -2,7 +2,7 @@
 title: The Zest window — four tools, offline, beside the Bench
 type: subsystem
 created: 2026-11-13
-updated: 2026-11-21
+updated: 2026-12-23
 sources:
   - code: Sources/Zest/ZestFiles.swift
   - code: Sources/Zest/ZestSchemeHandler.swift
@@ -20,7 +20,7 @@ sources:
   - code: Tests/NetRelishTests/Zest/ZestFilesTests.swift
   - code: Tests/NetRelishTests/Zest/ZestHostTests.swift
   - code: Tests/Fixtures/zest-fixture.html
-verified_at: 6306c6e
+verified_at: a1b5030
 ---
 
 # The Zest window
@@ -36,7 +36,7 @@ and tested only in CI ([[building-without-a-mac]]).
 
 | Piece | Where | What it does |
 |---|---|---|
-| The files | `Resources/Zest/` | Written by `zest/build.sh --app` and committed: Studio at the root, then `mail/`, `md/`, `image/`, the vendored libraries and fonts in `vendor/`, and `NOTICE`. 143 files, 7,250,832 bytes (6.91 MB) of an 8 MB budget. Added to the app as a folder reference (`project.yml:92`), so it lands as `Contents/Resources/Zest` with its folders kept. The tools' side is `zest/README.md` |
+| The files | `Resources/Zest/` | Written by `zest/build.sh --app` and committed: Studio at the root, then `mail/`, `md/`, `image/`, the vendored libraries and fonts in `vendor/`, and `NOTICE`. 143 files, 7,256,647 bytes (6.92 MB) of an 8 MB budget. Added to the app as a folder reference (`project.yml:94`), so it lands as `Contents/Resources/Zest` with its folders kept. The tools' side is `zest/README.md` |
 | The scheme | `Sources/Zest/ZestSchemeHandler.swift:27` | Serves `zest://app/…` from that folder, read-only, and answers every request before returning |
 | What a path may reach | `Sources/Zest/ZestFiles.swift:32`, `:64` | Pure functions: the URL's path becomes components, or nothing; the components become a file inside the folder, or nothing |
 | Content types | `Sources/Zest/ZestFiles.swift:99` | By extension, plus `NOTICE` and `LICENSE` as text; anything else is bytes |
@@ -46,7 +46,7 @@ and tested only in CI ([[building-without-a-mac]]).
 | A tool's view | `Sources/Zest/ZestWebView.swift:72` | Every Zest web view's configuration: Zest's store, the scheme, the rule list, the frozen `window.netrelish` stub, and a script in every frame that takes the peer-connection (WebRTC) constructors away |
 | Where links go | `Sources/Zest/ZestWebView.swift:112` | A pure routing function: a clicked web link opens in the active jar, a link to another tool moves the switcher, blob: and data: pages download, other apps follow the Bench's handoff. It decides downloads too: only the tool's own files, blob: and data: are ever downloaded |
 | The window | `Sources/Zest/ZestWindow.swift:17` | The tool table, and the window with its segmented switcher; each tool's view is made on first use and kept |
-| Gating | `Sources/App/Workbench.swift:261` | While the Zest window is main, `pageInFront` is nil, and Seal, Capture, Reader, Fill from Me, Pin and Close Tab stand down. So do the accessibility pass's Tab › Move Tab to Jar, which reads `pageInFront`, and Show Next and Previous Tab, which read `zestInFront` (`Sources/App/NetRelishApp.swift:192`, `:318`) |
+| Gating | `Sources/App/Workbench.swift:270` | While the Zest window is main, `pageInFront` is nil, and Seal, Capture, Reader, Fill from Me, Pin and Close Tab stand down. So do the accessibility pass's Tab › Move Tab to Jar, which reads `pageInFront`, and Show Next and Previous Tab, which read `zestInFront` (`Sources/App/NetRelishApp.swift:204`, `:318`) |
 | Printing | `Sources/Zest/ZestWindow.swift:76` | File › Print… (⌘P) prints the tool in front through WebKit's print operation, Save as PDF included. It stands down while a jar's page is in front |
 | Acknowledgments | `Sources/App/Acknowledgments.swift:14` | Help › Acknowledgments: a small window with the bundle's copy of `NOTICE`, which lists every third-party library, font and Swift package in the app |
 
@@ -54,7 +54,7 @@ and tested only in CI ([[building-without-a-mac]]).
 
 - A clicked http(s) link: a new tab in the active jar, in the main window, which is brought
   forward or opened (`Sources/Zest/ZestWindow.swift:162`). The main window is the one
-  `ContentView` registers (`Sources/App/NetRelishApp.swift:449`), never Settings or the
+  `ContentView` registers (`Sources/App/NetRelishApp.swift:463`), never Settings or the
   Design Kit. It is an ordinary page load, which non-negotiable 5 already allows.
 - A download (`a[download]` of the tool's own file, a blob: or data: page, a file WebKit
   can't show): the save panel, through `WKDownload` (`Sources/Zest/ZestWebView.swift:291`).
@@ -100,7 +100,7 @@ and tested only in CI ([[building-without-a-mac]]).
 > ⚠️ **`Resources/Zest` must stay out of the flat `Resources` group.** A flat group copies
 > every file to the top of `Contents/Resources`, where four index.html files collide. The
 > flat entry excludes it, and a second entry adds it with `type: folder`
-> (`project.yml:89`). After changing either, the Xcode project is regenerated.
+> (`project.yml:91`). After changing either, the Xcode project is regenerated.
 
 > ⚠️ **`zestInFront` only changes once a Zest window has registered.** Any window becoming
 > main reaches every `Workbench`; without that guard (`Sources/App/Workbench.swift:289`), a

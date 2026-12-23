@@ -20,7 +20,7 @@ product is going, `docs/ROADMAP.md`.
 
 ## concepts
 
-Nothing here yet.
+- [[positioning]] -- what NetRelish is and who it's for, the tagline and the one other line approved for marketing, the order of the argument (the privacy wedge is third), and the brand rules marketing copy follows
 
 ## architecture
 
@@ -33,6 +33,7 @@ Nothing here yet.
 - [[rearranging]] -- right-click menus and drag on the Shelf and tab strip; what moves, what is left behind, and the multi-window trap
 - [[workbench-shell]] -- the window's chrome since the facelift (ADR 0035): the title strip and tabs, the Shelf's jar tiles, Seal's two phases and its one overlay, the jar fill, ⌘K
 - [[welcome]] -- the welcome sheet: three cards at the first launch, when it counts as seen, and why a test launch never opens it
+- [[canning]] -- Can This Jar and Unseal: the signed record and its pins, which jars lock and why a missing one locks them all, and the check that runs off the main thread
 - [[accessibility]] -- what VoiceOver hears, the keyboard routes into every menu-only action, the Mac's accessibility settings, and the UI test that walks capture → jar → seal
 
 ## decisions
@@ -56,7 +57,7 @@ Nothing here yet.
 
 ## Using this wiki
 
-```
+```text
 /docs-sync     right after a deploy or release -- reads only what changed since verified_at
 /docs-lint     integrity check (orphans, broken links, broken sources, stale, unverified)
 /docs-query    ask the docs. If it is not there, the answer says so

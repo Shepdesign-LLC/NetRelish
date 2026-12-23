@@ -2,7 +2,7 @@
 title: Workbench shell — the window's chrome, the Shelf's tiles, Seal's overlay and the jar fill
 type: subsystem
 created: 2026-11-18
-updated: 2026-12-01
+updated: 2026-12-23
 sources:
   - code: Sources/App/NetRelishApp.swift
   - code: Sources/App/Workbench.swift
@@ -19,7 +19,7 @@ sources:
   - code: Sources/UI/FloatShadow.swift
   - code: Tests/NetRelishTests/ShellMeasureTests.swift
   - code: Tests/NetRelishTests/Seal/SealPhaseTests.swift
-verified_at: 6306c6e
+verified_at: a1b5030
 ---
 
 # Workbench shell
@@ -36,23 +36,23 @@ copy either. Moving tabs and jars with the mouse is [[rearranging]]; compiling a
 
 | Part | Code |
 |---|---|
-| The window's rows, the Panel's slide, ⌘K as an overlay | `ContentView` (`Sources/App/NetRelishApp.swift:372`) |
+| The window's rows, the Panel's slide, ⌘K as an overlay | `ContentView` (`Sources/App/NetRelishApp.swift:384`) |
 | The measures that aren't tokens | `NRShell` (`Sources/Bench/ShellRows.swift:15`), pinned by `ShellMeasureTests` |
-| Title strip, address row and field, bottom bar | `TitleRow`, `SearchRow`, `AddressField`, `BottomBar` (`Sources/Bench/ShellRows.swift:40`, `:94`, `:182`, `:366`) |
+| Title strip, address row and field, bottom bar | `TitleRow`, `SearchRow`, `AddressField`, `BottomBar` (`Sources/Bench/ShellRows.swift:40`, `:92`, `:231`, `:448`) |
 | The tabs, their widths, the jar's chip | `TabStrip` (`Sources/Bench/TabStrip.swift:63`), `TabStripLayout` (`Sources/Bench/TabStrip.swift:15`) |
 | The window's buttons on the 44pt strip | `WindowButtons.place` (`Sources/Bench/WindowChrome.swift:97`) |
-| The Shelf's tiles | `JarTile` (`Sources/Shelf/ShelfView.swift:456`) |
+| The Shelf's tiles | `JarTile` (`Sources/Shelf/ShelfView.swift:465`) |
 | The drawn jar and its shades | `NRFilledJar` (`Sources/UI/JarGlyph.swift:255`), `JarPaint.edge300` / `edgeInk` (`Sources/UI/JarGlyph.swift:70`, `:88`) |
 | The float shadow | `nrFloat(cornerRadius:)` (`Sources/UI/FloatShadow.swift:47`) |
-| Seal's phases | `Workbench.sealActiveTab` (`Sources/App/Workbench.swift:1102`), `sealPhase` (`:1113`) |
+| Seal's phases | `Workbench.sealActiveTab` (`Sources/App/Workbench.swift:1215`), `sealPhase` (`:1199`) |
 | Seal's one overlay | `SealOverlay` (`Sources/Bench/Seal/SealOverlay.swift:27`), placed by `sealOverlay(_:)` and fed by `sealAnchor(_:)` (`Sources/Bench/Seal/SealAnchors.swift:43`, `:34`) |
-| The jar-fill drip | `JarFillDriver` (`Sources/Shelf/JarFill.swift:27`), started by `Workbench.fillJar(_:)` (`Sources/App/Workbench.swift:1217`) |
+| The jar-fill drip | `JarFillDriver` (`Sources/Shelf/JarFill.swift:27`), started by `Workbench.fillJar(_:)` (`Sources/App/Workbench.swift:1335`) |
 
 ## Seal: the Workbench decides, the overlay presents
 
 `sealActiveTab` publishes `.started` on the key press and `.frozen` or `.failed` when the
 write returns; the overlay plays phase A on the first and phase B on the second, never
-sooner than `SealTiming.minimumA` after A (`Sources/Bench/Seal/SealOverlay.swift:225`).
+sooner than `SealTiming.minimumA` after A (`Sources/Bench/Seal/SealOverlay.swift:227`).
 Nothing in the overlay decides when anything happens to the Pantry: every effect of Seal
 has already happened when it starts B. The overlay only paces the picture, then calls
 `releaseSealedTab` when the chip leaves and `sealPresentationEnded` when it lands.
@@ -63,7 +63,7 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > Non-negotiable 3. The comp closes it at +640ms; the app can't, because the write can fail
 > and Seal from Shortcuts has no motion. So the Workbench keeps a picture of the closed tab,
 > `sealHeldTab`, which the strip draws at its old place through `stripTabs`
-> (`Sources/App/Workbench.swift:1203`). A 4s safety task (`endSealLater`, `:1209`) lets go of it
+> (`Sources/App/Workbench.swift:1321`). A 4s safety task (`endSealLater`, `:1300`) lets go of it
 > if no overlay does.
 
 > ⚠️ **The held picture is an animation anchor and nothing else.** It is never the selected
@@ -75,12 +75,12 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > the strip counts places in `workbench.tabs` (`Sources/Bench/TabStrip.swift:107`), so the
 > picture is never one of them. `SealPhaseTests` holds this.
 
-> ⚠️ **The failure line waits for phase B.** `reportSealFailure` (`Sources/App/Workbench.swift:1158`)
+> ⚠️ **The failure line waits for phase B.** `reportSealFailure` (`Sources/App/Workbench.swift:1276`)
 > says "Couldn’t seal this page" no sooner than 700ms after the press. A test that checks
 > `fillStatus` after a failed Seal must wait for it, as `SealPhaseTests` does.
 
 > ⚠️ **`.sealOverlay(workbench)` must stay before `.ignoresSafeArea`** in `ContentView`
-> (`Sources/App/NetRelishApp.swift:428`). Inside the safe-area change, the overlay covers
+> (`Sources/App/NetRelishApp.swift:440`). Inside the safe-area change, the overlay covers
 > the title strip and reads every anchor in the window's own space. Move it after, and the
 > overlay no longer spans the title strip, so the band and the drops are drawn against a
 > space that doesn't match where the tabs are (`(unverified)` in a running build).
@@ -101,7 +101,7 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > **This already happened.** The facelift (`8de5828`) set `titlebar.frame = container.bounds`,
 > which is the full window width, so a ~30pt band covered the mark and the top of every
 > 44pt tab. A tab could not be dragged onto a jar from then until the width was clamped to
-> `NRShell.markLeading` (`Sources/Bench/WindowChrome.swift:119`). Right-click and hover
+> `NRShell.markLeading` (`Sources/Bench/WindowChrome.swift:146`). Right-click and hover
 > survived — a transparent title bar has no control to consume them — so only the drag
 > went, which is why nothing looked deleted. `RearrangingUITests.testDraggingATabOntoAJarMovesIt`
 > is the test that holds it.
@@ -120,7 +120,7 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > don't remove it: the band is still there.
 
 > ⚠️ **A double-click on the title strip is AppKit's.** `WindowDragArea`
-> (`Sources/Bench/WindowChrome.swift:139`) only drags. Reading `AppleActionOnDoubleClick` to
+> (`Sources/Bench/WindowChrome.swift:177`) only drags. Reading `AppleActionOnDoubleClick` to
 > do it ourselves is a read of a system-written default, which the privacy manifest has no
 > reason for ([[privacy-and-sandbox]]), and a second handler zooms twice, which looks like
 > nothing happening.
@@ -131,12 +131,12 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > At opacity 0, VoiceOver loses "Address" and a click can't place the caret.
 
 > ⚠️ **The Panel's inset changes once, after the slide** (`ContentView`'s
-> `.task(id: workbench.showPanel)`, `Sources/App/NetRelishApp.swift:437`). A real page
+> `.task(id: workbench.showPanel)`, `Sources/App/NetRelishApp.swift:449`). A real page
 > reflows once and never per frame. Animating the inset itself would resize the web view on
 > every frame.
 
 > ⚠️ **⌘K is an overlay, not a sheet, so nothing gives the keyboard back when it closes.**
-> `ContentView` hands it to the page in front (`Sources/App/NetRelishApp.swift:515`). A new
+> `ContentView` hands it to the page in front (`Sources/App/NetRelishApp.swift:566`). A new
 > overlay with a text field needs the same, or typing goes nowhere until the page is
 > clicked.
 
@@ -147,4 +147,4 @@ has already happened when it starts B. The overlay only paces the picture, then 
 
 > ⚠️ **A view at opacity 0 leaves the accessibility tree.** A smart-jar row's Restore or Open
 > button fades in on hover, so the row carries the action itself (`SmartJarRowView`,
-> `Sources/Bench/BrineView.swift:343`). Any hover-only control needs the same.
+> `Sources/Bench/BrineView.swift:366`). Any hover-only control needs the same.
