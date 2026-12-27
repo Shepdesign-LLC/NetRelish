@@ -85,15 +85,9 @@ site:
       path: zest
       children:
         - type: space
-          key: space-zest-tools
-          title: Tools
-          path: tools
-          default: true
-          content:
-            directory: ./zest/apps
-        - type: space
           key: space-zest-docs
           title: Specs and Reference
           path: specs
+          default: true
           content:
             directory: ./zest/docs
