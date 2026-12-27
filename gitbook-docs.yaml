@@ -83,11 +83,13 @@ site:
       key: section-zest
       title: Zest
       path: zest
+      description: ""
+      icon: lemon
       children:
         - type: space
-          key: space-zest-docs
-          title: Specs and Reference
-          path: specs
+          key: space-1
+          title: Zest
+          path: zest-tools
           default: true
           content:
-            directory: ./zest/docs
+            directory: ./zest/zest-tools
