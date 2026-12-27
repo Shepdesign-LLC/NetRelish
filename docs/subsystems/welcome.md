@@ -2,7 +2,7 @@
 title: The welcome sheet — three cards at the first launch
 type: subsystem
 created: 2026-11-21
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: Sources/App/WelcomeSheet.swift
   - code: Sources/App/Workbench.swift
@@ -18,8 +18,8 @@ P5's onboarding: one sheet, three cards (a jar, Brine, Seal), shown once at the 
 launch and again from Help › Welcome to NetRelish. What was decided, the copy and the two
 questions left for Ryan are ADR 0038 (`docs/adr/0038-welcome-sheet.md`). This page is how it
 is put together. It follows the shape of the Me card's sheet and the Pro sheet; what it
-says to VoiceOver follows [[accessibility]], and its one stored key is listed in
-[[privacy-and-sandbox]].
+says to VoiceOver follows [Accessibility](accessibility.md), and its one stored key is listed in
+[Privacy and sandbox](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/reference/privacy-and-sandbox.md).
 
 ## The pieces
 
@@ -56,7 +56,7 @@ marked this launch as its own and `welcome.seen` is not set. `closeWelcome(start
 > its own fields the keyboard yet (unverified: nothing here has run on a Mac).
 
 > ⚠️ **Only the first call of a launch can open it.** `welcomeAtFirstLaunch()` runs from
-> every window's `.task`, and the Workbench is every window's ([[rearranging]] has that
+> every window's `.task`, and the Workbench is every window's ([Rearranging](rearranging.md) has that
 > trap). It clears `welcomesAtLaunch` on its first call, so a second window opened after the
 > sheet was closed does not bring it back before `onDismiss` has set the flag.
 
@@ -89,4 +89,4 @@ shortcut ⌘K's Seal row carries.
 
 The Design Kit snapshot renders the three cards, light and dark
 (`Sources/App/DesignKitSnapshot.swift:31`), into the `design-kit-snapshots` artifact of the
-Test job as `welcome-1-light.png` and so on. See [[building-without-a-mac]].
+Test job as `welcome-1-light.png` and so on. See [Building without a Mac](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/operations/building-without-a-mac.md).

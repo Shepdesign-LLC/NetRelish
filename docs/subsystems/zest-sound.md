@@ -2,7 +2,7 @@
 title: Zest sound — one kit, four tools
 type: subsystem
 created: 2026-11-13
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: zest/apps/zest/index.html
   - code: zest/apps/mail/index.html
@@ -19,7 +19,7 @@ verified_at: a1b5030
 
 The four Zest web tools (the studio, ZestMail, Zest MD, ZestImage) play five short sounds
 and share one Sound toggle. This page is how that is put together. Unlike the Swift app,
-these tools can be run and tested in a cloud session; see [[building-without-a-mac]].
+these tools can be run and tested in a cloud session; see [Building without a Mac](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/operations/building-without-a-mac.md).
 
 ## How it works
 
@@ -79,7 +79,7 @@ the toast function takes a sound name, and the copy and download helpers play `d
 
 Zest MD's vendored DOMPurify is 3.5.0 since #124 and #125. A library bump changes the
 test pin and the copy the app ships together: `zest/scripts/vendor.config.json`,
-`zest/vendor/`, `Resources/Zest/vendor/` and both `NOTICE` files ([[zest-window]]).
+`zest/vendor/`, `Resources/Zest/vendor/` and both `NOTICE` files ([The Zest window](zest-window.md)).
 
 > ⚠️ **The suites allow no outside host at all.** The fonts and Zest MD's libraries are
 > vendored and load from the machine, so `zest/tests/sound.js` aborts every request that
@@ -88,7 +88,7 @@ test pin and the copy the app ships together: `zest/scripts/vendor.config.json`,
 > vendoring the file, not loosening the test.
 
 > ⚠️ **The kit ships in the Mac app, unheard.** Since ADR 0033 the tools are bundled in
-> NetRelish.app under Window › Zest ([[zest-window]]), and the app's copy carries the same
+> NetRelish.app under Window › Zest ([The Zest window](zest-window.md)), and the app's copy carries the same
 > kit: `zest/build.sh --app` writes it into `Resources/Zest/`. Whether the sounds play in
 > the Zest window has not been listened to `(unverified)`. A change to the kit is still
 > proved in a browser by the suites, and reaches the app only through that build.

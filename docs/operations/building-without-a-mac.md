@@ -2,7 +2,7 @@
 title: Building without a Mac — CI is the compiler
 type: operation
 created: 2026-11-13
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: .github/workflows/ci.yml
   - code: .github/workflows/codeql.yml
@@ -26,7 +26,7 @@ verified_at: a1b5030
 Most work on this repository is written in a cloud session on Linux. There is no Swift
 toolchain and no Xcode there, so nothing can be compiled or run locally. The pull request's
 CI is the compiler and the test runner. This page is the routine, and what goes wrong.
-[[rearranging]] is an example of work done this way.
+[Rearranging](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/subsystems/rearranging.md) is an example of work done this way.
 
 ## The routine
 
@@ -140,7 +140,7 @@ suites do run in the session.
 > commands produce". XcodeGen treats a `.xcprivacy` it doesn't know as a resource of the
 > target whose folder holds it: the Share extension's sits in `Sources/ShareExtension`, the
 > Pantry framework's in `Sources/Pantry`. CI checks all three landed in the built app. What
-> they say is [[privacy-and-sandbox]].
+> they say is [Privacy and sandbox](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/reference/privacy-and-sandbox.md).
 
 > ⚠️ **Some checks on a pull request are not `.github/workflows/ci.yml`.** "Vercel Security Review" reports
 > only that findings exist and links to the Vercel dashboard, which a cloud session cannot

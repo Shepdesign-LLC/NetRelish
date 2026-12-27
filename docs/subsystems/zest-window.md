@@ -2,7 +2,7 @@
 title: The Zest window — four tools, offline, beside the Bench
 type: subsystem
 created: 2026-11-13
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: Sources/Zest/ZestFiles.swift
   - code: Sources/Zest/ZestSchemeHandler.swift
@@ -28,9 +28,9 @@ verified_at: a1b5030
 Window › Zest shows the four free Zest tools (Studio, Mail, MD, Image) inside NetRelish,
 offline, in a window of their own. They are not tabs: they belong to no jar, never sink
 into Brine and can't be sealed. The design is ADR 0015; ADR 0033 moved it into 1.0. The
-tools themselves are the web apps under `zest/` (see [[zest-sound]] for one thing they
+tools themselves are the web apps under `zest/` (see [Zest sound](zest-sound.md) for one thing they
 share); this page is the Swift host around them. Like the rest of the app, it is compiled
-and tested only in CI ([[building-without-a-mac]]).
+and tested only in CI ([Building without a Mac](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/operations/building-without-a-mac.md)).
 
 ## How it fits together
 

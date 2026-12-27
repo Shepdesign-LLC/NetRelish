@@ -2,7 +2,7 @@
 title: Positioning — what NetRelish is, who it's for, and the copy approved for marketing
 type: concept
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: docs/ROADMAP.md
   - code: design/DESIGN_MANIFEST.md
@@ -69,7 +69,7 @@ brings in the rest (`docs/ROADMAP.md`).
 > more than is true" (`docs/voice/SHEPDESIGN-VOICE.md`). Features listed for 1.1 or later in
 > `docs/ROADMAP.md` (recording Recipes, Ask the Pantry, the iPhone companion) are not
 > marketing copy yet. Canning is tamper-evident, never "tamper-proof" (ADR 0043,
-> [[canning]]).
+> [Canning](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/subsystems/canning.md)).
 
 ## The brand, in marketing
 

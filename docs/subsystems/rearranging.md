@@ -2,7 +2,7 @@
 title: Rearranging — right-click and drag on the Shelf and tab strip
 type: subsystem
 created: 2026-11-13
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: Sources/App/Workbench.swift
   - code: Sources/App/NetRelishApp.swift
@@ -20,7 +20,7 @@ verified_at: a1b5030
 How jars, tabs and Brine rows are moved with the mouse, and what the right-click menus do.
 The decisions and what is still open are in `docs/adr/0028-right-click-and-drag.md`. This
 page is how the code is put together and where it bites. For how any of it gets compiled
-and tested, see [[building-without-a-mac]].
+and tested, see [Building without a Mac](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/operations/building-without-a-mac.md).
 
 ## The split: views ask, the Workbench decides
 
@@ -58,7 +58,7 @@ as nil and nothing happens.
 The thing a drag would land on shows `NRDropMark` (`Sources/UI/Components.swift:203`),
 relish placement 9 in the manifest. A tab or Brine row that lands on a jar also plays the
 jar-fill drip on its tile: `drop(_:onJar:)` calls `fillJar(_:)` once something landed. The
-drip itself is [[workbench-shell]]'s.
+drip itself is [Workbench shell](workbench-shell.md)'s.
 
 ## Traps
 
@@ -127,4 +127,4 @@ drip itself is [[workbench-shell]]'s.
 
 Lock, Archive with Undo, Duplicate, jar capacity and notes are in the v5 handoff but each
 needs a field the model does not have. Model changes start in System Designer, so they
-wait for that round. See [[building-without-a-mac]].
+wait for that round. See [Building without a Mac](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/operations/building-without-a-mac.md).

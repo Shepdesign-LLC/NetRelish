@@ -2,7 +2,7 @@
 title: Canning — a jar's signed record, its lock, and the check
 type: subsystem
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: Sources/Pantry/Provenance/Canning.swift
   - code: Sources/Pantry/Store/PantryStore.swift
@@ -24,7 +24,7 @@ takes one sealed page back out to Brine, and it stops counting as proof. What wa
 and why the claim is tamper-evident and not tamper-proof, is in three ADRs:
 `docs/adr/0041-unseal.md`, `docs/adr/0043-canning.md` and
 `docs/adr/0044-canned-identity-discovery.md`. This page is how it is put together. The
-menus and the Shelf's VoiceOver action follow [[rearranging]] and [[accessibility]].
+menus and the Shelf's VoiceOver action follow [Rearranging](rearranging.md) and [Accessibility](accessibility.md).
 
 ## Where things are
 

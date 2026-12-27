@@ -2,7 +2,7 @@
 title: Workbench shell — the window's chrome, the Shelf's tiles, Seal's overlay and the jar fill
 type: subsystem
 created: 2026-11-18
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: Sources/App/NetRelishApp.swift
   - code: Sources/App/Workbench.swift
@@ -29,8 +29,8 @@ tabs, the address row, the bottom bar, the Shelf's jar tiles, the drawn jar, ⌘
 overlay and the jar-fill drip. What it should look like is the manifest's
 (`design/DESIGN_MANIFEST.md` v2.1, §4, §8, §8.1, §9, §10); what was decided, and what the
 comp shows that isn't built, is `docs/adr/0035-workbench-facelift.md`. This page doesn't
-copy either. Moving tabs and jars with the mouse is [[rearranging]]; compiling any of it is
-[[building-without-a-mac]].
+copy either. Moving tabs and jars with the mouse is [Rearranging](rearranging.md); compiling any of it is
+[Building without a Mac](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/operations/building-without-a-mac.md).
 
 ## Where things are
 
@@ -122,7 +122,7 @@ has already happened when it starts B. The overlay only paces the picture, then 
 > ⚠️ **A double-click on the title strip is AppKit's.** `WindowDragArea`
 > (`Sources/Bench/WindowChrome.swift:177`) only drags. Reading `AppleActionOnDoubleClick` to
 > do it ourselves is a read of a system-written default, which the privacy manifest has no
-> reason for ([[privacy-and-sandbox]]), and a second handler zooms twice, which looks like
+> reason for ([Privacy and sandbox](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/reference/privacy-and-sandbox.md)), and a second handler zooms twice, which looks like
 > nothing happening.
 
 > ⚠️ **The address field's real `TextField` must keep the click and stay in the
