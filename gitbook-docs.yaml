@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=https://api.gitbook.com/gitbook-docs.yaml
+#
+# GitBook Site Git Sync: maps directories in this repository onto the docs site.
+# Keys are how GitBook recognizes a node between syncs. Rename titles and paths
+# freely, but never change or reuse a key.
+$schema: https://api.gitbook.com/gitbook-docs.yaml
+version: 1
+site:
+  title: NetRelish
+  structure:
+    - type: section
+      key: section-product
+      title: Product
+      path: product
+      default: true
+      children:
+        - type: space
+          key: space-concepts
+          title: Concepts
+          path: concepts
+          default: true
+          content:
+            directory: ./docs/concepts
+        - type: space
+          key: space-releases
+          title: Releases
+          path: releases
+          content:
+            directory: ./docs/releases
+
+    - type: section
+      key: section-engineering
+      title: Engineering
+      path: engineering
+      children:
+        - type: space
+          key: space-subsystems
+          title: Subsystems
+          path: subsystems
+          default: true
+          content:
+            directory: ./docs/subsystems
+        - type: space
+          key: space-reference
+          title: Reference
+          path: reference
+          content:
+            directory: ./docs/reference
+        - type: space
+          key: space-operations
+          title: Operations
+          path: operations
+          content:
+            directory: ./docs/operations
+        - type: space
+          key: space-decisions
+          title: Decisions
+          path: decisions
+          content:
+            directory: ./docs/adr
+
+    - type: section
+      key: section-design
+      title: Design
+      path: design
+      children:
+        - type: space
+          key: space-design-manifest
+          title: Design Manifest
+          path: manifest
+          default: true
+          content:
+            directory: ./design
+        - type: space
+          key: space-design-reference
+          title: Design Reference
+          path: reference
+          content:
+            directory: ./docs/design
+        - type: space
+          key: space-voice
+          title: Voice
+          path: voice
+          content:
+            directory: ./docs/voice
+
+    - type: section
+      key: section-zest
+      title: Zest
+      path: zest
+      children:
+        - type: space
+          key: space-zest-tools
+          title: Tools
+          path: tools
+          default: true
+          content:
+            directory: ./zest/apps
+        - type: space
+          key: space-zest-docs
+          title: Specs and Reference
+          path: specs
+          content:
+            directory: ./zest/docs
