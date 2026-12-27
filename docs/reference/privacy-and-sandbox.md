@@ -2,7 +2,7 @@
 title: Privacy and sandbox — what each bundle declares
 type: reference
 created: 2026-11-13
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: Resources/PrivacyInfo.xcprivacy
   - code: Sources/ShareExtension/PrivacyInfo.xcprivacy
@@ -21,7 +21,7 @@ verified_at: a1b5030
 
 What the shipped bundles declare to macOS and to App Store Connect, and the code each line
 answers for. The decisions are ADR 0032 (`docs/adr/0032-sandbox-and-privacy-review.md`).
-How the files get into the bundles is [[building-without-a-mac]].
+How the files get into the bundles is [Building without a Mac](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/operations/building-without-a-mac.md).
 
 ## Privacy manifests
 
@@ -39,7 +39,7 @@ How the files get into the bundles is [[building-without-a-mac]].
 
 One more `UserDefaults` use is in Debug builds only: the UI test's fixture empties and opens
 a suite of its own (`Sources/App/UITestFixture.swift:87`). The whole file is inside
-`#if DEBUG`, so no released build has it ([[accessibility]]).
+`#if DEBUG`, so no released build has it ([Accessibility](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/subsystems/accessibility.md)).
 
 All three: no tracking, no tracking domains, nothing collected. No other required-reason API
 is used. `scripts/tests/test_privacy_manifests.py` sweeps each bundle's Swift for them.

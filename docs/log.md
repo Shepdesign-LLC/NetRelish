@@ -278,3 +278,9 @@ Run after the v0.6.0 release. Code had moved under eight pages since each was la
   removed in #123 and restored in #126, so the table stands
 - Not done: jar notes (ADR 0042, #128) have no page yet; [[canning]] names them where they
   meet a canned jar
+
+## [2026-12-27] links for GitBook
+
+- Every `[[page-name]]` on a page GitBook publishes is a Markdown link now (ADR 0045). Only
+  the links changed: no page was re-read against the code, so every `verified_at` stands
+- Landing pages for `adr/`, `releases/`, `voice/`, `design/`, `zest/apps/` and `zest/docs/`

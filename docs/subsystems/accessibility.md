@@ -2,7 +2,7 @@
 title: Accessibility — what VoiceOver hears, and what works without a mouse
 type: subsystem
 created: 2026-11-18
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: Sources/UI/Accessibility.swift
   - code: Sources/UI/Components.swift
@@ -28,7 +28,7 @@ verified_at: a1b5030
 P5's criterion is that VoiceOver alone can finish **capture → jar → seal**
 (`docs/NetRelish_Plan_and_Roadmap.md` §5). What that needed, and the four decisions it
 forced, are in ADR 0036. This page is how it is put together. The window it sits on is
-[[workbench-shell]]; the menus and drag it gives keyboard routes to are [[rearranging]].
+[Workbench shell](workbench-shell.md); the menus and drag it gives keyboard routes to are [Rearranging](rearranging.md).
 
 ## The three pieces
 
@@ -46,7 +46,7 @@ them, so a test pins each one: `Workbench.capturedLine` (`Sources/App/Workbench.
 `ShelfView.boardLine(jarName:)`, `JarTile.movedLine(jarName:)`,
 `SmartJarRowView.restoreAnnouncement(jarName:)` (`Sources/Bench/BrineView.swift:243`),
 `CommandSpeech` (`Sources/App/NetRelishApp.swift:342`), `WelcomeText.spoken(_:)`
-(`Sources/App/WelcomeSheet.swift:43`, a card of the welcome sheet, [[welcome]]).
+(`Sources/App/WelcomeSheet.swift:43`, a card of the welcome sheet, [The welcome sheet](welcome.md)).
 
 > ⚠️ **A result is spoken once, by one owner.** The address row's status line speaks every
 > `fillStatus` change itself (`Sources/Bench/ShellRows.swift:156`), so nothing may also
@@ -69,7 +69,7 @@ and then an explicit label, value, hint and traits. The label is the name
 hint says what pressing it does.
 
 > ⚠️ **A hover-only control is never the only route to its action**, because a view at
-> opacity 0 leaves the accessibility tree ([[workbench-shell]] carries that trap). So
+> opacity 0 leaves the accessibility tree ([Workbench shell](workbench-shell.md) carries that trap). So
 > Brine's row and the tab chip hold the action themselves, as a named
 > `accessibilityAction`, and the drawn button stays for the pointer
 > (`Sources/Bench/BrineView.swift`, `Sources/Bench/TabStrip.swift`).
@@ -79,7 +79,7 @@ hint says what pressing it does.
 > well as hit-test-free, or VoiceOver finds two tabs with one title and offers actions on a
 > tab that is already gone. The copy is a picture and nothing else: since the v2.1.1
 > security correction the address row, its spoken connection hint and the selected tab all
-> follow the page in front, never the copy ([[workbench-shell]]).
+> follow the page in front, never the copy ([Workbench shell](workbench-shell.md)).
 
 > ⚠️ **The address field's real `TextField` must stay in the tree and keep the click.** The
 > styled host and path are an overlay that takes no hits. At opacity 0 VoiceOver loses
@@ -111,7 +111,7 @@ watches (`Sources/Bench/ShellRows.swift:160`), because the field is in another v
 > (`Sources/App/NetRelishApp.swift:204`), the tab's own Move to Jar
 > (`Sources/Bench/TabStrip.swift:269`) and Brine's Restore all take the drop's path so
 > `fillJar(_:)` runs exactly once. A plain `moveTab` is silent and leaves the jar unfilled.
-> The same trap, from the drag side, is in [[rearranging]].
+> The same trap, from the drag side, is in [Rearranging](rearranging.md).
 
 ## The Mac's settings
 
@@ -132,7 +132,7 @@ change something; the table is in ADR 0036. The alternates are picked per surfac
 Restore to…, and through Tab › Move Tab to Jar) using accessibility identifiers and labels
 only, which is why it is also the VoiceOver proof. It runs under its own scheme,
 **NetRelish UI Tests**, in its own CI job; the existing Test job is untouched. See
-[[building-without-a-mac]].
+[Building without a Mac](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/operations/building-without-a-mac.md).
 
 > ⚠️ **The menu-bar route checks Meridian's count before anything else.** On CI the click
 > on Tab › Move Tab to Jar › Meridian has twice run nothing (#118, #130), and the test then

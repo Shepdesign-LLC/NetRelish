@@ -74,11 +74,13 @@ linter skips them: the list is `DEFAULT_EXCLUDE_DIRS` in `.claude/scripts/docs-l
 A new top-level document in `docs/` that is not a wiki page has to be added there, or the
 linter reports it as a page with no frontmatter.
 
-The repository's copy of the linter differs from the plugin's in three places, all marked
+The repository's copy of the linter differs from the plugin's in four places, all marked
 `NetRelish:` in the file: that exclude list, `swift` in the list of code extensions whose
 citations are checked, and the staleness count, which matches `verified_at` to a commit by
-prefix so a full id or a longer abbreviation is not read as "behind by the whole history".
-If the copy is refreshed from the plugin, put all three back.
+prefix so a full id or a longer abbreviation is not read as "behind by the whole history",
+and the Markdown link check, which resolves relative links and full GitHub addresses into
+this repository against the checkout. If the copy is refreshed from the plugin, put all
+four back.
 
 A wiki page says how the code is put together and where it bites. An ADR says what was
 decided and who decided it. When a page needs a decision, it names the ADR.
@@ -101,7 +103,12 @@ verified_at: <short sha>              # the commit this page was checked against
 
 Rules:
 
-- Mentioning another page means linking it: `[[page-name]]` (file name, no path)
+- Mentioning another page means linking it. A published page (everything GitBook maps,
+  so every page but `index.md`, `log.md` and this file) links in Markdown: relative inside
+  its own directory (`[Canning](canning.md)`), and by its full GitHub address to anything
+  outside it (`[Canning](https://github.com/Shepdesign-LLC/NetRelish/blob/main/docs/subsystems/canning.md)`).
+  GitBook cannot follow `[[page-name]]`. `index.md`, `log.md` and this file aren't
+  published and keep `[[page-name]]` (file name, no path). ADR 0045
 - No claim without a source. If there is no evidence, write `(unverified)`
 - Cite code as `path/to/file:line`. **Do not paste code in.**
   Describe what it does and why, and point at where it lives

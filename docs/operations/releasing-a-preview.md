@@ -2,7 +2,7 @@
 title: Releasing a preview — the Direct build as a disk image
 type: operation
 created: 2026-11-13
-updated: 2026-12-23
+updated: 2026-12-27
 sources:
   - code: .github/workflows/release.yml
   - code: scripts/release_notes.py
@@ -20,7 +20,7 @@ verified_at: a1b5030
 A preview is the Direct build, signed with the Developer ID, notarized, packed into a disk
 image and published as a GitHub pre-release. One workflow does all of it:
 `.github/workflows/release.yml`. Previews 0.4.0, 0.4.1 and 0.4.2 were all cut by starting
-it by hand on `main`. How the session compiles anything at all is [[building-without-a-mac]].
+it by hand on `main`. How the session compiles anything at all is [Building without a Mac](building-without-a-mac.md).
 
 ## The order
 
