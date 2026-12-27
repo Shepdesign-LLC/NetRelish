@@ -17,6 +17,7 @@ import argparse
 import re
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 # Bumped when this file's behaviour changes. The SessionStart hook compares the copy
@@ -171,6 +172,29 @@ def main() -> int:
                 problems.append(f"broken link: {p.relative_to(docs)} -> [[{m}]]")
     for name in sorted(set(pages) - linked):
         problems.append(f"orphan page: {name} (not linked from index.md or any other page)")
+
+    # (1b) broken Markdown links. NetRelish: GitBook cannot follow [[...]], so pages also
+    # carry [text](relative.md) and full GitHub URLs into this repository. [[...]] resolves
+    # by file stem alone, so a page moved between directories keeps every [[...]] green while
+    # these break; check them here. A GitHub URL is checked against this checkout, so it
+    # must point at a path that exists on this branch.
+    gh_re = re.compile(r"https://github\.com/Shepdesign-LLC/NetRelish/(?:blob|tree)/[^/\s]+/([^)#?\s]*)")
+    md_links: set[tuple[str, str]] = set()
+    for p in allmd:
+        for target in re.findall(r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)",
+                                 strip_code(p.read_text(encoding="utf-8"))):
+            m = gh_re.match(target)
+            if m:
+                path = urllib.parse.unquote(m.group(1)).rstrip("/")
+                ok = (root / path).exists()
+            elif re.match(r"^[a-zA-Z][\w+.-]*:|^#", target):
+                continue  # another site, mailto:, or an anchor on the same page
+            else:
+                path = urllib.parse.unquote(target.split("#", 1)[0].split("?", 1)[0])
+                ok = (p.parent / path).exists()
+            md_links.add((str(p), target))
+            if not ok:
+                problems.append(f"broken link: {p.relative_to(docs)} -> ({target})")
 
     # (3) frontmatter / (4) broken sources / (7) stale / (8) unverified
     stale: list[tuple[str, int]] = []
@@ -360,7 +384,8 @@ def main() -> int:
         return 1 if problems else 0
 
     print(f"{len(pages)} pages - median {sizes[len(sizes)//2]} chars "
-          f"(min {sizes[0]} / max {sizes[-1]}) - {len(linked)} [[links]] - {len(checked)} citations")
+          f"(min {sizes[0]} / max {sizes[-1]}) - {len(linked)} [[links]] - {len(md_links)} markdown links "
+          f"- {len(checked)} citations")
 
     if not args.quiet:
         if todos:
