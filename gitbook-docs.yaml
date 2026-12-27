@@ -27,6 +27,8 @@ site:
       key: section-engineering
       title: Engineering
       path: engineering
+      description: The Backbone
+      icon: compass-drafting
       children:
         - type: space
           key: space-subsystems
