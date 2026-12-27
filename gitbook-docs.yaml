@@ -5,7 +5,9 @@ site:
     - type: section
       key: section-product
       title: Product
-      path: product
+      path: documents
+      description: A native Mac browser with a Pantry.
+      icon: cucumber
       default: true
       children:
         - type: space
