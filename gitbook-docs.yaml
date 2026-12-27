@@ -16,7 +16,7 @@ site:
           path: concepts
           default: true
           content:
-            directory: ./docs/concepts
+            directory: /docs/adr
         - type: space
           key: space-releases
           title: Releases
