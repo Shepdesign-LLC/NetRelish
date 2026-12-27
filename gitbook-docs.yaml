@@ -1,10 +1,4 @@
-# yaml-language-server: $schema=https://api.gitbook.com/gitbook-docs.yaml
-#
-# GitBook Site Git Sync: maps directories in this repository onto the docs site.
-# Keys are how GitBook recognizes a node between syncs. Rename titles and paths
-# freely, but never change or reuse a key.
 $schema: https://api.gitbook.com/gitbook-docs.yaml
-version: 1
 site:
   title: NetRelish
   structure:
@@ -27,7 +21,6 @@ site:
           path: releases
           content:
             directory: ./docs/releases
-
     - type: section
       key: section-engineering
       title: Engineering
@@ -58,7 +51,6 @@ site:
           path: decisions
           content:
             directory: ./docs/adr
-
     - type: section
       key: section-design
       title: Design
@@ -83,7 +75,6 @@ site:
           path: voice
           content:
             directory: ./docs/voice
-
     - type: section
       key: section-zest
       title: Zest
